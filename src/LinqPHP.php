@@ -1021,6 +1021,16 @@ class LinqPHP
      * @param string $column Nome da coluna a extrair.
      * @param string|null $key Nome da coluna usada como chave, quando informado.
      * @return array<int|string, mixed> Valores extraídos em lista ou indexados por $key.
+     *
+     * @example
+     * ```php
+     * $nomes = LinqPHP::from($data)->pluck('name');
+     * //output: ['John', 'Jane', 'Bob']
+     *
+     * // Informe uma segunda coluna para indexar os valores:
+     * $nomesPorId = LinqPHP::from($data)->pluck('name', 'id');
+     * //output: [1 => 'John', 2 => 'Jane', 3 => 'Bob']
+     * ```
      */
     public function pluck(string $column, ?string $key = null): array
     {

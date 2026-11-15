@@ -420,9 +420,11 @@ $todosAtivos = LinqPHP::from($data)->all(fn($item) => $item['status'] === 'activ
 
 // pluck() retorna os valores de uma coluna em uma lista:
 $nomes = LinqPHP::from($data)->pluck('name');
+//output: ['John', 'Jane', 'Bob']
 
 // Informe uma segunda coluna para indexar os valores:
 $nomesPorId = LinqPHP::from($data)->pluck('name', 'id');
+//output: [1 => 'John', 2 => 'Jane', 3 => 'Bob']
 
 // 4. Agregações Escalares Rápidas (sum, avg, min, max, count)
 // Extração direta de métricas sem a necessidade de passar pela máquina de agrupamento:
@@ -515,9 +517,9 @@ Se precisar de ajuda ou encontrou um problema, consulte o [Suporte](https://gith
 
 Obrigado a todos que já contribuíram:
 
-[![Contribuidores](https://contrib.nn.ci/api?repo=heliomarpm/linq-php&no_bot=true)](https://github.com/heliomarpm/linq-php/graphs/contributors)
+[![Contribuidores](https://contrib.rocks/image?repo=heliomarpm/linq-php)](https://github.com/heliomarpm/linq-php/graphs/contributors)
 
-###### Criado com [contrib.nn](https://contrib.nn.ci/?repo=heliomarpm/linq-php&no_bot=true)
+###### Criado com [contrib.rocks](https://contrib.rocks/image?repo=heliomarpm/linq-php)
 
 ## 💵 Apoie o Projeto
 
