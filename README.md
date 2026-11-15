@@ -23,7 +23,8 @@ LinqPHP é uma biblioteca leve, de alta performance e sem dependências externas
 
 Permite filtrar, agrupar, ordenar e unir arrays multidimensionais de forma fluida e elegante, sendo ideal para processamento de relatórios, formatação de dados para APIs e refatoração de sistemas legados.
 
-> [Demo interativo](https://linq-php.vercel.app/)
+> 🚀 **[Experimente o Laboratório Interativo Online](https://linq-php.vercel.app/)**  
+> Teste cenários reais de consultas, relacionamentos e transformações em tempo real.
 
 ### Benchmark
 
