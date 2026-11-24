@@ -122,6 +122,7 @@ final class DemoSandboxValidatorTest extends TestCase
     public function testBlocksSuperglobalsAccess(): void
     {
         $superglobals = [
+            'return $GLOBALS;',
             'return $_SERVER;',
             'return $_ENV["SECRET"];',
             'return $_COOKIE;',
@@ -162,5 +163,24 @@ final class DemoSandboxValidatorTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Fechamento de tag PHP ou saída HTML direta não é permitida');
         CodeSandboxValidator::assertSafe($inlineHtml);
+    }
+
+    public function testBlocksFullyQualifiedCallsAndCallbackHelpers(): void
+    {
+        $vectors = [
+            '\system("id");',
+            '\getenv("SECRET");',
+            'call_user_func("phpinfo");',
+            'new \SplFileObject("/etc/passwd");',
+        ];
+
+        foreach ($vectors as $code) {
+            try {
+                CodeSandboxValidator::assertSafe($code);
+                $this->fail("Esperava bloqueio de segurança para: {$code}");
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('bloqueada por razões de segurança', $e->getMessage());
+            }
+        }
     }
 }

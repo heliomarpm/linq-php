@@ -9,6 +9,7 @@ use RuntimeException;
 final class CodeSandboxValidator
 {
     private const BLOCKED_VARIABLES = [
+        '$GLOBALS',
         '$_ENV',
         '$_SERVER',
         '$_SESSION',
@@ -27,6 +28,7 @@ final class CodeSandboxValidator
         'file_get_contents', 'file_put_contents', 'readfile', 'file', 'fopen',
         'unlink', 'rmdir', 'mkdir', 'rename', 'copy', 'touch', 'chmod', 'chown',
         'scandir', 'glob', 'symlink', 'link', 'tempnam', 'tmpfile', 'readlink',
+        'splfileobject', 'directoryiterator', 'filesystemiterator',
 
         // Ambiente e runtime do PHP
         'getenv', 'putenv', 'apache_getenv', 'apache_setenv', 'phpinfo',
@@ -37,9 +39,10 @@ final class CodeSandboxValidator
         'curl_init', 'curl_exec', 'fsockopen', 'pfsockopen', 'socket_create',
         'stream_socket_client',
 
-        // Avaliação dinâmica e inclusão de arquivos
+        // Avaliação dinâmica, callbacks arbitrários e inclusão de arquivos
         'eval', 'assert', 'create_function', 'include', 'include_once',
-        'require', 'require_once',
+        'require', 'require_once', 'call_user_func', 'call_user_func_array',
+        'forward_static_call', 'forward_static_call_array', 'register_shutdown_function',
 
         // Reflexão perigosa
         'reflectionclass', 'reflectionfunction', 'reflectionmethod', 'reflectionobject',
@@ -87,10 +90,13 @@ final class CodeSandboxValidator
                 }
             }
 
-            // Bloquear chamadas ou menções a funções e classes do sistema
-            if ($tokenId === T_STRING) {
-                $identifierLower = strtolower($tokenText);
-                if (isset($blockedFuncs[$identifierLower])) {
+            // Bloquear chamadas ou menções a funções e classes do sistema (inclusive com namespace qualificado)
+            if (in_array($tokenId, [T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED], true)) {
+                $normalizedName = strtolower(ltrim($tokenText, '\\'));
+                $lastSlashPos = strrpos($normalizedName, '\\');
+                $baseName = $lastSlashPos !== false ? substr($normalizedName, $lastSlashPos + 1) : $normalizedName;
+
+                if (isset($blockedFuncs[$normalizedName]) || isset($blockedFuncs[$baseName])) {
                     throw new RuntimeException("A chamada/referência a '{$tokenText}' foi bloqueada por razões de segurança.");
                 }
             }

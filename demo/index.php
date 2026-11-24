@@ -429,6 +429,121 @@ $cenarios = [
         ];
         PHP_WRAP,
     ],
+
+    'where_atalhos' => [
+        'titulo' => 'Atalhos de Filtro (whereIn, whereBetween, whereNotNull)',
+        'tag'    => 'WHERE SHORTCUTS',
+        'cor'    => 'primary',
+        'desc'   => 'Combina mapa associativo no where() com atalhos fluentes whereBetween(), whereNotIn() e whereNotNull() para consultas concisas.',
+        'codigo' => <<<PHP_WRAP
+        \$linq = LinqPHP::from(\$produtos)
+            ->where(['categoria' => 'Insumo'])
+            ->whereBetween('preco', 80.0, 200.0)
+            ->whereNotIn('id_produto', [105])
+            ->whereNotNull('nome_produto')
+            ->orderByKey('preco')
+            ->toObject();
+        PHP_WRAP,
+    ],
+
+    'select_calculado' => [
+        'titulo' => 'Projeção Calculada (select com Closures)',
+        'tag'    => 'COMPUTED SELECT',
+        'cor'    => 'indigo',
+        'desc'   => 'Cria colunas calculadas dinamicamente no mapa híbrido do select() (Subtotal e classificação de Ticket) sem sair da cadeia fluente.',
+        'codigo' => <<<PHP_WRAP
+        \$linq = LinqPHP::from(\$vendas)
+            ->where(['status' => 'concluido'])
+            ->innerJoin(\$produtos, ['produto_id' => 'id_produto'])
+            ->select([
+                'id_venda'     => 'Venda',
+                'nome_produto' => 'Produto',
+                'qtd'          => 'Qtd',
+                'preco'        => 'Unitário',
+                'Subtotal'     => fn(\$r) => round(\$r['qtd'] * \$r['preco'], 2),
+                'Ticket'       => fn(\$r) => (\$r['qtd'] * \$r['preco']) >= 300 ? 'Alto' : 'Padrão',
+            ])
+            ->orderByDescending('Subtotal')
+            ->toObject();
+        PHP_WRAP,
+    ],
+
+    'groupby_aliases' => [
+        'titulo' => 'GroupBy com Aliases (sum, avg, count)',
+        'tag'    => 'GROUP ALIASES',
+        'cor'    => 'success',
+        'desc'   => 'Agrupa vendas concluídas por categoria renomeando cada métrica agregada diretamente no groupBy() via formato [origem => alias].',
+        'codigo' => <<<PHP_WRAP
+        \$linq = LinqPHP::from(\$vendas)
+            ->where(['status' => 'concluido'])
+            ->innerJoin(\$produtos, ['produto_id' => 'id_produto'])
+            ->groupBy(['categoria'], [
+                'sum'   => ['qtd' => 'total_itens'],
+                'avg'   => ['preco' => 'preco_medio'],
+                'count' => ['id_venda' => 'total_vendas'],
+            ])
+            ->orderByDescending('total_itens')
+            ->toObject();
+        PHP_WRAP,
+    ],
+
+    'page_desc' => [
+        'titulo' => 'Paginação 1-based (orderByDescending + page)',
+        'tag'    => 'PAGE & DESC',
+        'cor'    => 'primary',
+        'desc'   => 'Ordena o catálogo do maior para o menor preço com orderByDescending() e extrai diretamente a página 2 (3 itens por página) via page(2, 3).',
+        'codigo' => <<<PHP_WRAP
+        \$linq = LinqPHP::from(\$produtos)
+            ->orderByDescending('preco')
+            ->page(2, 3)
+            ->select(['id_produto', 'nome_produto', 'categoria', 'preco', 'estoque'])
+            ->toObject();
+        PHP_WRAP,
+    ],
+
+    'conjuntos_except_intersect' => [
+        'titulo' => 'Operações de Conjunto (except + intersect)',
+        'tag'    => 'SET OPS',
+        'cor'    => 'warning',
+        'desc'   => 'Compara categorias entre o catálogo regular e o outlet em O(N + M): identifica categorias exclusivas com except() e compartilhadas com intersect().',
+        'codigo' => <<<PHP_WRAP
+        \$soRegular = LinqPHP::from(\$produtos)
+            ->except(\$produtosOutlet, 'categoria')
+            ->select(['categoria'])
+            ->toArray();
+
+        \$emAmbos = LinqPHP::from(\$produtos)
+            ->intersect(\$produtosOutlet, 'categoria')
+            ->select(['categoria'])
+            ->toArray();
+
+        \$resultado = [
+            ['Operação' => 'except (apenas catálogo regular)', 'Categorias' => implode(', ', array_column(\$soRegular, 'categoria')), 'Qtd' => count(\$soRegular)],
+            ['Operação' => 'intersect (presentes em ambos)',   'Categorias' => implode(', ', array_column(\$emAmbos, 'categoria')),   'Qtd' => count(\$emAmbos)],
+        ];
+        PHP_WRAP,
+    ],
+
+    'single_indexby_chunk' => [
+        'titulo' => 'Unicidade, Indexação, Lotes e Interfaces PHP',
+        'tag'    => 'SINGLE & PHP',
+        'cor'    => 'info',
+        'desc'   => 'Demonstra single(), indexBy(), chunk() e as interfaces nativas Countable e JsonSerializable integradas diretamente à instância LinqPHP.',
+        'codigo' => <<<PHP_WRAP
+        \$vips    = LinqPHP::from(\$clientes)->where(['vip' => true]);
+        \$unicoBa = \$vips->single(fn(\$c) => \$c['uf'] === 'BA');
+        \$porId   = \$vips->indexBy('id_cliente');
+        \$lotes   = \$vips->chunk(2);
+
+        \$resultado = [
+            ['Recurso' => 'Countable — count(\$vips)',              'Resultado' => count(\$vips) . ' clientes VIP'],
+            ['Recurso' => 'single() — único VIP da BA',            'Resultado' => \$unicoBa['nome_cliente']],
+            ['Recurso' => 'indexBy("id_cliente") — chave #3',      'Resultado' => \$porId[3]['nome_cliente']],
+            ['Recurso' => 'chunk(2) — lotes gerados',              'Resultado' => count(\$lotes) . ' lotes'],
+            ['Recurso' => 'JsonSerializable — json_encode(\$vips)', 'Resultado' => strlen((string)json_encode(\$vips)) . ' bytes JSON'],
+        ];
+        PHP_WRAP,
+    ],
 ];
 
 $cenarioDbPhp = $cenarios['do_banco_ao_relatorio'];
@@ -1519,6 +1634,267 @@ PHP,
                 },
             ];
 
+        case 'where_atalhos':
+            return [
+                'codigo' => <<<'PHP'
+$bloqueados = [105 => true];
+$resultado = [];
+foreach ($produtos as $p) {
+    if (
+        $p['categoria'] === 'Insumo'
+        && $p['preco'] >= 80.0
+        && $p['preco'] <= 200.0
+        && !isset($bloqueados[$p['id_produto']])
+        && $p['nome_produto'] !== null
+    ) {
+        $resultado[] = $p;
+    }
+}
+usort($resultado, static fn(array $a, array $b): int => $a['preco'] <=> $b['preco']);
+PHP,
+                'run' => static function () use ($produtos): array {
+                    $bloqueados = [105 => true];
+                    $resultado = [];
+                    foreach ($produtos as $p) {
+                        if (
+                            $p['categoria'] === 'Insumo'
+                            && $p['preco'] >= 80.0
+                            && $p['preco'] <= 200.0
+                            && !isset($bloqueados[$p['id_produto']])
+                            && $p['nome_produto'] !== null
+                        ) {
+                            $resultado[] = $p;
+                        }
+                    }
+                    usort($resultado, static fn(array $a, array $b): int => $a['preco'] <=> $b['preco']);
+
+                    return $resultado;
+                },
+            ];
+
+        case 'select_calculado':
+            return [
+                'codigo' => <<<'PHP'
+$prodMap = [];
+foreach ($produtos as $p) { $prodMap[$p['id_produto']] = $p; }
+
+$resultado = [];
+foreach ($vendas as $v) {
+    if ($v['status'] !== 'concluido') continue;
+    $p = $prodMap[$v['produto_id']] ?? null;
+    if (!$p) continue;
+    $subtotal = round($v['qtd'] * $p['preco'], 2);
+    $resultado[] = [
+        'Venda'    => $v['id_venda'],
+        'Produto'  => $p['nome_produto'],
+        'Qtd'      => $v['qtd'],
+        'Unitário' => $p['preco'],
+        'Subtotal' => $subtotal,
+        'Ticket'   => ($v['qtd'] * $p['preco']) >= 300 ? 'Alto' : 'Padrão',
+    ];
+}
+usort($resultado, static fn(array $a, array $b): int => $b['Subtotal'] <=> $a['Subtotal']);
+PHP,
+                'run' => static function () use ($vendas, $produtos): array {
+                    $prodMap = [];
+                    foreach ($produtos as $p) {
+                        $prodMap[$p['id_produto']] = $p;
+                    }
+                    $resultado = [];
+                    foreach ($vendas as $v) {
+                        if ($v['status'] !== 'concluido') {
+                            continue;
+                        }
+                        $p = $prodMap[$v['produto_id']] ?? null;
+                        if (!$p) {
+                            continue;
+                        }
+                        $subtotal = round($v['qtd'] * $p['preco'], 2);
+                        $resultado[] = [
+                            'Venda'    => $v['id_venda'],
+                            'Produto'  => $p['nome_produto'],
+                            'Qtd'      => $v['qtd'],
+                            'Unitário' => $p['preco'],
+                            'Subtotal' => $subtotal,
+                            'Ticket'   => ($v['qtd'] * $p['preco']) >= 300 ? 'Alto' : 'Padrão',
+                        ];
+                    }
+                    usort($resultado, static fn(array $a, array $b): int => $b['Subtotal'] <=> $a['Subtotal']);
+
+                    return $resultado;
+                },
+            ];
+
+        case 'groupby_aliases':
+            return [
+                'codigo' => <<<'PHP'
+$prodMap = [];
+foreach ($produtos as $p) { $prodMap[$p['id_produto']] = $p; }
+
+$grupos = [];
+foreach ($vendas as $v) {
+    if ($v['status'] !== 'concluido') continue;
+    $p = $prodMap[$v['produto_id']] ?? null;
+    if (!$p) continue;
+    $cat = $p['categoria'];
+    if (!isset($grupos[$cat])) {
+        $grupos[$cat] = ['categoria' => $cat, 'total_itens' => 0.0, 'sum_preco' => 0.0, 'total_vendas' => 0];
+    }
+    $grupos[$cat]['total_itens'] += (float)$v['qtd'];
+    $grupos[$cat]['sum_preco'] += (float)$p['preco'];
+    $grupos[$cat]['total_vendas']++;
+}
+$resultado = [];
+foreach ($grupos as $g) {
+    $resultado[] = [
+        'categoria'    => $g['categoria'],
+        'total_itens'  => $g['total_itens'],
+        'preco_medio'  => $g['sum_preco'] / $g['total_vendas'],
+        'total_vendas' => $g['total_vendas'],
+    ];
+}
+usort($resultado, static fn(array $a, array $b): int => $b['total_itens'] <=> $a['total_itens']);
+PHP,
+                'run' => static function () use ($vendas, $produtos): array {
+                    $prodMap = [];
+                    foreach ($produtos as $p) {
+                        $prodMap[$p['id_produto']] = $p;
+                    }
+                    $grupos = [];
+                    foreach ($vendas as $v) {
+                        if ($v['status'] !== 'concluido') {
+                            continue;
+                        }
+                        $p = $prodMap[$v['produto_id']] ?? null;
+                        if (!$p) {
+                            continue;
+                        }
+                        $cat = $p['categoria'];
+                        if (!isset($grupos[$cat])) {
+                            $grupos[$cat] = ['categoria' => $cat, 'total_itens' => 0.0, 'sum_preco' => 0.0, 'total_vendas' => 0];
+                        }
+                        $grupos[$cat]['total_itens'] += (float)$v['qtd'];
+                        $grupos[$cat]['sum_preco'] += (float)$p['preco'];
+                        $grupos[$cat]['total_vendas']++;
+                    }
+                    $resultado = [];
+                    foreach ($grupos as $g) {
+                        $resultado[] = [
+                            'categoria'    => $g['categoria'],
+                            'total_itens'  => $g['total_itens'],
+                            'preco_medio'  => $g['sum_preco'] / $g['total_vendas'],
+                            'total_vendas' => $g['total_vendas'],
+                        ];
+                    }
+                    usort($resultado, static fn(array $a, array $b): int => $b['total_itens'] <=> $a['total_itens']);
+
+                    return $resultado;
+                },
+            ];
+
+        case 'page_desc':
+            return [
+                'codigo' => <<<'PHP'
+$ordenadas = $produtos;
+usort($ordenadas, static fn(array $a, array $b): int => $b['preco'] <=> $a['preco']);
+$resultado = array_slice($ordenadas, 3, 3);
+PHP,
+                'run' => static function () use ($produtos): array {
+                    $ordenadas = $produtos;
+                    usort($ordenadas, static fn(array $a, array $b): int => $b['preco'] <=> $a['preco']);
+
+                    return array_slice($ordenadas, 3, 3);
+                },
+            ];
+
+        case 'conjuntos_except_intersect':
+            return [
+                'codigo' => <<<'PHP'
+$outletCats = [];
+foreach ($produtosOutlet as $po) { $outletCats[$po['categoria']] = true; }
+
+$soRegular = [];
+$emAmbos = [];
+foreach ($produtos as $p) {
+    $cat = $p['categoria'];
+    if (!isset($outletCats[$cat])) {
+        $soRegular[$cat] = $cat;
+    } else {
+        $emAmbos[$cat] = $cat;
+    }
+}
+$resultado = [
+    ['Operação' => 'except (apenas catálogo regular)', 'Categorias' => implode(', ', $soRegular), 'Qtd' => count($soRegular)],
+    ['Operação' => 'intersect (presentes em ambos)',   'Categorias' => implode(', ', $emAmbos),   'Qtd' => count($emAmbos)],
+];
+PHP,
+                'run' => static function () use ($produtos, $produtosOutlet): array {
+                    $outletCats = [];
+                    foreach ($produtosOutlet as $po) {
+                        $outletCats[$po['categoria']] = true;
+                    }
+
+                    $soRegular = [];
+                    $emAmbos = [];
+                    foreach ($produtos as $p) {
+                        $cat = $p['categoria'];
+                        if (!isset($outletCats[$cat])) {
+                            $soRegular[$cat] = $cat;
+                        } else {
+                            $emAmbos[$cat] = $cat;
+                        }
+                    }
+
+                    return [
+                        ['Operação' => 'except (apenas catálogo regular)', 'Categorias' => implode(', ', $soRegular), 'Qtd' => count($soRegular)],
+                        ['Operação' => 'intersect (presentes em ambos)',   'Categorias' => implode(', ', $emAmbos),   'Qtd' => count($emAmbos)],
+                    ];
+                },
+            ];
+
+        case 'single_indexby_chunk':
+            return [
+                'codigo' => <<<'PHP'
+$vips = array_values(array_filter($clientes, static fn(array $c): bool => $c['vip'] === true));
+$unicoBa = null;
+$porId = [];
+foreach ($vips as $c) {
+    $porId[$c['id_cliente']] = $c;
+    if ($c['uf'] === 'BA') {
+        $unicoBa = $c;
+    }
+}
+$lotes = array_chunk($vips, 2);
+$resultado = [
+    ['Recurso' => 'Countable — count($vips)',              'Resultado' => count($vips) . ' clientes VIP'],
+    ['Recurso' => 'single() — único VIP da BA',            'Resultado' => $unicoBa['nome_cliente']],
+    ['Recurso' => 'indexBy("id_cliente") — chave #3',      'Resultado' => $porId[3]['nome_cliente']],
+    ['Recurso' => 'chunk(2) — lotes gerados',              'Resultado' => count($lotes) . ' lotes'],
+    ['Recurso' => 'JsonSerializable — json_encode($vips)', 'Resultado' => strlen((string)json_encode($vips)) . ' bytes JSON'],
+];
+PHP,
+                'run' => static function () use ($clientes): array {
+                    $vips = array_values(array_filter($clientes, static fn(array $c): bool => $c['vip'] === true));
+                    $unicoBa = null;
+                    $porId = [];
+                    foreach ($vips as $c) {
+                        $porId[$c['id_cliente']] = $c;
+                        if ($c['uf'] === 'BA') {
+                            $unicoBa = $c;
+                        }
+                    }
+                    $lotes = array_chunk($vips, 2);
+
+                    return [
+                        ['Recurso' => 'Countable — count($vips)',              'Resultado' => count($vips) . ' clientes VIP'],
+                        ['Recurso' => 'single() — único VIP da BA',            'Resultado' => $unicoBa['nome_cliente'] ?? ''],
+                        ['Recurso' => 'indexBy("id_cliente") — chave #3',      'Resultado' => $porId[3]['nome_cliente']],
+                        ['Recurso' => 'chunk(2) — lotes gerados',              'Resultado' => count($lotes) . ' lotes'],
+                        ['Recurso' => 'JsonSerializable — json_encode($vips)', 'Resultado' => strlen((string)json_encode($vips)) . ' bytes JSON'],
+                    ];
+                },
+            ];
+
         default:
             return [
                 'codigo' => <<<'PHP'
@@ -1744,11 +2120,12 @@ if (!function_exists('renderGrid')) {
             default => 'background: rgba(139, 92, 246, 0.18); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.4);',
         };
 
+        $tituloSeguro = htmlspecialchars($titulo, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $html = "<div class='card mb-3 rounded-3 overflow-hidden shadow-sm' style='background: #161b22; border: 1px solid #30363d;'>";
         $html .= "<div class='card-header d-flex justify-content-between align-items-center py-2 px-3' style='background: #21262d; border-bottom: 1px solid #30363d;'>";
         $html .= "<div class='d-flex align-items-center gap-2'>";
         $html .= "<span style='width: 8px; height: 8px; border-radius: 50%; background-color: {$dotColor}; display: inline-block; box-shadow: 0 0 8px {$dotColor};'></span>";
-        $html .= "<span class='fw-semibold text-white' style='font-size: 0.85rem;'>{$titulo}</span>";
+        $html .= "<span class='fw-semibold text-white' style='font-size: 0.85rem;'>{$tituloSeguro}</span>";
         $html .= '</div>';
         $html .= "<span class='badge rounded-pill fw-semibold' style='font-size: 0.72rem; {$badgeStyle}'>{$badgeCount} itens</span>";
         $html .= '</div>';
@@ -1756,7 +2133,8 @@ if (!function_exists('renderGrid')) {
         $html .= "<thead style='background: #1c2128; border-bottom: 1px solid #30363d;'><tr>";
 
         foreach ($colunas as $col) {
-            $html .= "<th class='text-secondary py-2 px-2' style='font-weight: 600; font-size: 0.74rem; letter-spacing: 0.04em; background: #1c2128; border-color: #30363d;'>" . strtoupper($col) . '</th>';
+            $colSeguro = htmlspecialchars(strtoupper((string)$col), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $html .= "<th class='text-secondary py-2 px-2' style='font-weight: 600; font-size: 0.74rem; letter-spacing: 0.04em; background: #1c2128; border-color: #30363d;'>{$colSeguro}</th>";
         }
 
         $html .= '</tr></thead><tbody>';
@@ -1783,7 +2161,8 @@ if (!function_exists('renderGrid')) {
                         'cancelado' => 'background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);',
                         default     => 'background: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.4);',
                     };
-                    $celula = "<span class='badge rounded-pill text-uppercase' style='font-size: 0.68rem; {$corStatus}'>{$valor}</span>";
+                    $statusSeguro = htmlspecialchars((string)$valor, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    $celula = "<span class='badge rounded-pill text-uppercase' style='font-size: 0.68rem; {$corStatus}'>{$statusSeguro}</span>";
                 } elseif ($col === 'vip') {
                     $celula = $valor
                         ? '<span class="badge" style="background: rgba(255, 122, 0, 0.2); color: #fb923c; border: 1px solid rgba(255, 122, 0, 0.4);">VIP ⭐</span>'
@@ -2410,45 +2789,6 @@ if (!function_exists('renderGrid')) {
                                 <span class="badge rounded-pill" style="background: #21262d; border: 1px solid #30363d; color: #8b949e; font-size: 0.75rem;">
                                     {{ resultado.length }} {{ resultado.length === 1 ? 'linha retornada' : 'linhas retornadas' }}
                                 </span>
-
-                                <!-- Ferramentas de Exportação Rápida -->
-                                <!--
-                                <div class="btn-group btn-group-sm" role="group">
-                                    <button
-                                        type="button"
-                                        class="btn btn-sm btn-nav-action px-2 py-1 d-flex align-items-center gap-1 rounded-start-pill"
-                                        style="font-size: 0.75rem;"
-                                        @click="baixarCsv"
-                                        :disabled="resultado.length === 0"
-                                        title="Baixar planilha CSV formatada (UTF-8 com BOM)"
-                                    >
-                                        <i class="bi bi-filetype-csv text-success"></i>
-                                        <span>CSV</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="btn btn-sm btn-nav-action px-2 py-1 d-flex align-items-center gap-1"
-                                        style="font-size: 0.75rem;"
-                                        @click="copiarArrayPhp"
-                                        :disabled="resultado.length === 0"
-                                        title="Copiar resultado como Array literal PHP"
-                                    >
-                                        <i :class="copiadoPhp ? 'bi bi-check2 text-success' : 'bi bi-filetype-php text-info'"></i>
-                                        <span>{{ copiadoPhp ? 'Copiado!' : 'Array PHP' }}</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="btn btn-sm btn-nav-action px-2 py-1 d-flex align-items-center gap-1 rounded-end-pill"
-                                        style="font-size: 0.75rem;"
-                                        @click="copiarTexto(jsonFormatado, 'json')"
-                                        :disabled="resultado.length === 0"
-                                        title="Copiar JSON formatado para a área de transferência"
-                                    >
-                                        <i :class="copiadoJson ? 'bi bi-check2 text-success' : 'bi bi-braces text-warning'"></i>
-                                        <span>{{ copiadoJson ? 'Copiado!' : 'JSON' }}</span>
-                                    </button>
-                                </div>
-                                -->
                             </div>
                         </div>
 
@@ -2862,8 +3202,8 @@ if (!function_exists('renderGrid')) {
 
     <script>
         window.__LINQ_DATA__ = {
-            cenarios: <?= json_encode($cenariosMeta, JSON_UNESCAPED_UNICODE) ?>,
-            cenarioAtual: <?= json_encode($cenarioAtual, JSON_UNESCAPED_UNICODE) ?>,
+            cenarios: <?= json_encode($cenariosMeta, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
+            cenarioAtual: <?= json_encode($cenarioAtual, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
             initialResult: <?= json_encode([
                 'codigo'       => $codigoAtivo,
                 'codigoPadrao' => $dadosCenario['codigo'],
@@ -2878,7 +3218,7 @@ if (!function_exists('renderGrid')) {
                 'benchmark'    => $benchInitial,
                 'nativo'       => ['codigo' => $natData['codigo']],
                 'erro'         => $erroExecucao,
-            ], JSON_UNESCAPED_UNICODE) ?>
+            ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>
         };
 
         const { createApp, ref, computed, onMounted } = Vue;
