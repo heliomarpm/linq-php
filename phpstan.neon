@@ -2,4 +2,6 @@ parameters:
     level: 8
     paths:
         - src
+        - demo/sandbox_validator.php
+        - demo/BenchmarkMetrics.php
     treatPhpDocTypesAsCertain: false
