@@ -1,7 +1,7 @@
 # Tarefas do Projeto: LinqPHP
 
-> **Meta:** Executar plano de melhorias, segurança, performance e novos métodos LINQ do Assessment Fase 2\
-> **Status:** concluído | **Progresso:** 49/49 (100%) | **WIP:** 0/2 | **Atualizado em:** 2026-10-30
+> **Meta:** Elevar o LinqPHP ao estado de excelência em performance, segurança do core, correção funcional e ergonomia LINQ (Fase 3)\
+> **Status:** concluído | **Progresso:** 63/63 (100%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-24
 
 ## Em progresso
 
@@ -20,6 +20,62 @@
 ### Baixa Prioridade
 
 ## Concluídas recentemente
+
+- [x] **T-063 · P2 · Otimização profunda de loops quentes em `select`, `groupBy`, `join` e `where`** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php)
+  - Evidência: Separação do fast-path de chave simples em `join()` (`INNER` -11,1%, `LEFT` -16,5%, `FULL` -13,4% vs HEAD); `switch` fora do loop + memoização `$lowerCache` em `where()` (numérico -65,5%, string CI -65,1%, `in` 500 itens -64,8%, multi-cond -13,7%); eliminação de chamadas por linha com `accumulateCustomGroups()`/`accumulateDefaultGroups()` e ultra fast-path Single-Key + `sum` em `groupBy()` (1 chave + sum -56,2%, global -54,7%, default -28,7%, 5 ops -23,3%, multi-chave -20,3%); unroll literal de 1–4 colunas e 2–3 aliases em `select()` (lista -30,7%, aliases -29,9%); `Pipeline combinado` -27,3% vs HEAD. Validado com `composer format` (Pint), `composer lint` (PHPStan nível 8, 0 erros), `composer test` (250 testes, 1.044 asserções) e `composer bench` (100k registros entre 0,023s e 0,137s).
+
+- [x] **T-062 · P2 · Eliminar micro-overhead em loops quentes de `select`, `groupBy`, `join`, `distinct` e `where`** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php)
+  - Evidência: Fast-path de `select()` com aliases sem closures restaurado (-0,5% vs HEAD, antes +82,6%); `array_filter` em C restaurado no fast-path de closure única de `where()` (+5,9% vs HEAD, antes +28,9%); pré-cálculo de `$needsLower` no `where()` trouxe ganhos de -28,4% em condição numérica, -16,7% em `in` (500 itens) e -10,7% em string CI; inline do fast-path escalar `int|string` em `distinct()` (-11,0%), `join()` (`LEFT` -9,7%, `INNER` +4,1%) e `groupBy()` (`Pipeline combinado` +1,5%, antes +12,8%); `take()` (-99,6%) e `last()` (-99,9%) preservados. Validado com `composer format` (Pint), `composer lint` (PHPStan nível 8, 0 erros) e `composer test` (250 testes, 1.044 asserções).
+
+- [x] **T-061 · P2 · Adicionar 6 cenários interativos na demo para as novas funcionalidades da Fase 3 com benchmarks nativos equivalentes** (2026-11-24)
+  - Arquivos: [demo/index.php](../demo/index.php)
+  - Evidência: Adicionados os cenários `where_atalhos`, `select_calculado`, `groupby_aliases`, `page_desc`, `conjuntos_except_intersect` e `single_indexby_chunk` (total de 26 cenários, mantendo `do_banco_ao_relatorio` ao final), cada um com equivalente procedural nativo em `$obterNativoCenario`. Validados via smoke test da API (`where_atalhos` 3 linhas, `select_calculado` 11 linhas, `groupby_aliases` 4 linhas, `page_desc` 3 linhas, `conjuntos_except_intersect` 2 linhas, `single_indexby_chunk` 5 linhas), `php -l demo/index.php`, `composer format` (Pint), `composer lint` (PHPStan nível 8, 0 erros) e `composer test` (210 testes, 907 asserções).
+
+- [x] **T-060 · P3 · Alinhar CI (PHP 8.1 + `composer format`), porta da demo no `README.md` e limpar botões comentados da demo** (2026-11-24)
+  - Arquivos: [.github/workflows/ci.yml](../.github/workflows/ci.yml), [README.md](../README.md), [demo/index.php](../demo/index.php)
+  - Evidência: Matriz do CI ampliada para PHP `8.1`..`8.4` com validação `composer format`; porta `http://localhost:8002` alinhada no README; bloco HTML comentado de exportação removido da demo. `composer test` (210 testes, 907 asserções), `composer lint` (PHPStan nível 8, 0 erros), `composer format` (Pint) e `composer bench` (100k registros < 0.16s) aprovados.
+
+- [x] **T-059 · P2 · Ativar `declare(strict_types=1)` no core, corrigir PHPDoc de `toObject()` e ampliar PHPStan** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [phpstan.neon](../phpstan.neon)
+  - Evidência: `declare(strict_types=1);` ativado em `src/LinqPHP.php`, PHPDoc de `toObject()` atualizado (`elapsedTime: string`) e `phpstan.neon` expandido para `src`, `demo/sandbox_validator.php` e `demo/BenchmarkMetrics.php` no nível 8 com 0 erros.
+
+- [x] **T-058 · P2 · Implementar operadores LINQ complementares (`orderByDescending`, `page`, `indexBy`, `chunk`, `single`, `singleOrDefault`, `except`, `intersect`)** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [tests/Unit/LinqPhase3OperatorsTest.php](../tests/Unit/LinqPhase3OperatorsTest.php), [tests/Unit/OrderByTest.php](../tests/Unit/OrderByTest.php), [README.md](../README.md)
+  - Evidência: Todos os 8 operadores implementados com tipagem estrita e validações nativas (`InvalidArgumentException`, `UnderflowException`, `OverflowException`), documentados no README e cobertos por testes unitários.
+
+- [x] **T-057 · P2 · Suportar projeções calculadas via closure em `select()`** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [tests/Unit/SelectTest.php](../tests/Unit/SelectTest.php), [README.md](../README.md)
+  - Evidência: `select()` agora aceita closure de linha completa (`fn($row) => [...]`) e colunas calculadas no mapa híbrido (`['id' => 'codigo', 'subtotal' => fn($r) => ...]`), preservando o fast-path de lista de strings (100k registros em 0.0466s).
+
+- [x] **T-056 · P2 · Implementar `Countable`, `IteratorAggregate` e `JsonSerializable` em `LinqPHP`** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [tests/Unit/LinqPhase3OperatorsTest.php](../tests/Unit/LinqPhase3OperatorsTest.php), [README.md](../README.md)
+  - Evidência: `count($linq)`, `foreach ($linq as $row)` e `json_encode($linq)` validados em testes unitários sem quebrar assinaturas existentes.
+
+- [x] **T-055 · P1 · Corrigir `===`/`!==` em `where()`, validar tuplas/`between` e adicionar atalhos fluentes** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [tests/Unit/WhereTest.php](../tests/Unit/WhereTest.php), [README.md](../README.md)
+  - Evidência: `===` e `!==` preservam case original; `between`/`not between` e tuplas malformadas lançam `InvalidArgumentException`; adicionados suporte a tupla curta `['campo', $valor]`, mapa associativo `['campo' => $valor]`, operadores `is null`/`is not null` e métodos `whereIn()`, `whereNotIn()`, `whereBetween()`, `whereNull()` e `whereNotNull()`.
+
+- [x] **T-054 · P1 · Suportar aliases nas agregações de `groupBy()` e validar operações desconhecidas** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [tests/Unit/GroupByTest.php](../tests/Unit/GroupByTest.php), [README.md](../README.md)
+  - Evidência: Aliases `['origem' => 'alias']` suportados em `sum`, `count`, `max`, `min` e `avg`; operações inválidas lançam `InvalidArgumentException`; coberto por testes unitários.
+
+- [x] **T-053 · P1 · Corrigir colisões de chaves (`null`/`''`/`false`) em `join()`, `groupBy()` e `distinct()`, e respeitar `NULL != NULL` em `join()`** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [tests/Unit/JoinTest.php](../tests/Unit/JoinTest.php), [tests/Unit/GroupByTest.php](../tests/Unit/GroupByTest.php), [tests/Unit/DistinctTest.php](../tests/Unit/DistinctTest.php)
+  - Evidência: `encodeHashKey()` e `buildJoinCompositeKey()` eliminam colisões entre `null`, `''` e `false` e impedem match de chaves `null` em `join()` (preservando órfãos em LEFT/RIGHT/FULL); coberto por testes unitários.
+
+- [x] **T-052 · P1 · Otimizar `last()`, `lastOrDefault()`, `take()`, `skip(0)`, `where()`, `groupBy()` e medição de memória** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [tests/Unit/LastTest.php](../tests/Unit/LastTest.php)
+  - Evidência: `last()`/`lastOrDefault()` em $O(1)$ sem predicado e busca reversa com curto-circuito; `take()` com `array_slice()` e early-return; `where()` multi-condição em `foreach` direto + cache `mb_strtolower`; `groupByDefaultAggregations` com `array_flip`; telemetria usando `memory_get_usage(false)` preservando contrato `MB`. `composer bench` validou 100k registros entre 0.023s e 0.152s.
+
+- [x] **T-051 · P1 · Aplicar ajustes simples de segurança na demo (`JSON_HEX_TAG`, `T_NAME_FULLY_QUALIFIED`/`$GLOBALS` e escape no `renderGrid`)** (2026-11-24)
+  - Arquivos: [demo/sandbox_validator.php](../demo/sandbox_validator.php), [demo/index.php](../demo/index.php), [tests/Unit/DemoSandboxValidatorTest.php](../tests/Unit/DemoSandboxValidatorTest.php)
+  - Evidência: Adicionadas flags `JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT` no bootstrapping JS, bloqueio de chamadas qualificadas (`T_NAME_FULLY_QUALIFIED`/`T_NAME_QUALIFIED`), `$GLOBALS` e helpers de callback na sandbox, e escape HTML em `renderGrid()`; coberto em `DemoSandboxValidatorTest`.
+
+- [x] **T-050 · P0 · Impedir execução de funções globais via `is_callable()` em parâmetros de nome de coluna no `LinqPHP`** (2026-11-24)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [tests/Unit/ScalarAggregationsTest.php](../tests/Unit/ScalarAggregationsTest.php), [tests/Unit/OrderByTest.php](../tests/Unit/OrderByTest.php)
+  - Evidência: Criado `isCallableObjectOrArray()` excluindo strings; colunas chamadas `'count'`, `'min'`, `'max'` em `sum`/`avg`/`min`/`max` são sempre lidas como campos e strings ausentes em `orderByKey`/`orderBy` lançam `InvalidArgumentException`; coberto por testes unitários.
 
 - [x] **T-049 · P2 · Corrigir cálculo e apresentação do overhead e impacto web no benchmark da demo** (2026-10-30)
   - Arquivos: [demo/index.php](../demo/index.php), [demo/BenchmarkMetrics.php](../demo/BenchmarkMetrics.php), [tests/Unit/DemoBenchmarkMetricsTest.php](../tests/Unit/DemoBenchmarkMetricsTest.php)
