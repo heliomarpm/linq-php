@@ -104,6 +104,8 @@ Aceita condições estruturadas no formato `['campo', 'operador', $valor]`, arra
 | | `not between` | `['price', 'not between', [10.0, 50.0]]` | Fora do intervalo especificado (`x < min || x > max`) |
 | **Listas / Sets** | `in` | `['role', 'in', ['admin', 'manager']]` | Pertence à lista (otimizado com **hashmap O(1)**) |
 | | `not in` | `['role', 'not in', ['banned', 'guest']]` | Não pertence à lista (**hashmap O(1)** negado) |
+| **Nulos** | `is null` | `['deleted_at', 'is null']` | Campo ausente ou `null` |
+| | `is not null` | `['email', 'is not null']` | Campo preenchido (não nulo) |
 | **Texto / Strings** | `startswith` | `['sku', 'startswith', 'PROD-']` | Inicia com o prefixo informado |
 | | `endswith` | `['email', 'endswith', '@empresa.com']` | Termina com o sufixo informado |
 | | `contains` | `['title', 'contains', 'relatório']` | Contém a substring informada |
@@ -144,6 +146,14 @@ $result = LinqPHP::from($data)
 $result = LinqPHP::from($data)
     ->where(fn($item) => $item['id'] % 2 !== 0 && !empty($item['email']))
     ->toArray();
+
+// 6. Atalhos ergonômicos (tupla curta, mapa associativo e métodos whereIn / whereBetween / whereNull)
+$result = LinqPHP::from($data)
+    ->where(['status' => 'active', 'city' => 'London'])
+    ->whereIn('role', ['admin', 'manager'])
+    ->whereBetween('age', 18, 40)
+    ->whereNotNull('email')
+    ->toArray();
 ```
 
 ### `select()` e `distinct()` - Projeção de Dados
@@ -165,13 +175,18 @@ $result = LinqPHP::from($data)
     ])
     ->toArray();
 
-// 3. Projeção Híbrida (mantém alguns campos originais e renomeia outros)
+// 3. Projeção Híbrida com aliases e campos calculados via closure
 $result = LinqPHP::from($data)
     ->select([
-        'id',                      // mantém como 'id'
-        'name' => 'nome_completo', // renomeia para 'nome_completo'
-        'status'                   // mantém como 'status'
+        'id',                                           // mantém como 'id'
+        'name'  => 'nome_completo',                     // renomeia para 'nome_completo'
+        'faixa' => fn($r) => $r['age'] >= 30 ? 'Sênior' : 'Pleno', // coluna calculada
     ])
+    ->toArray();
+
+// 3.1. Projeção completa da linha via closure
+$result = LinqPHP::from($data)
+    ->select(fn($r) => ['label' => "{$r['id']} - {$r['name']}"])
     ->toArray();
 
 // 4. Retorna registros únicos por coluna (O(1), sem serialize)
@@ -271,9 +286,12 @@ $vendas = [
     ['vendedor' => 'João', 'valor' => 150],
 ];
 
-// Agrupa por vendedor e soma os valores
+// Agrupa por vendedor e soma os valores (suporta aliases ['origem' => 'alias'])
 $result = LinqPHP::from($vendas)
-    ->groupBy(['vendedor'], ['sum' => ['valor']])
+    ->groupBy(['vendedor'], [
+        'sum'   => ['valor' => 'total_vendido'],
+        'count' => ['vendedor' => 'qtd_vendas'],
+    ])
     ->toArray();
 ```
 
@@ -282,9 +300,9 @@ $result = LinqPHP::from($vendas)
 Ordene por uma chave simples ou função (`orderByKey`), ou por múltiplos critérios com direções independentes (`orderBy`). Suporta **nomes de campos**, **closures de valores calculados** (`fn($x) => ...`) e **funções comparadoras customizadas estilo `usort`** (`fn($a, $b) => ...`).
 
 ```php
-// 1. Ordenação simples por chave usando booleano ($descending: true)
+// 1. Ordenação simples por chave usando booleano ($descending: true) ou orderByDescending()
 $result = LinqPHP::from($data)
-    ->orderByKey('age', true) // ou orderByKey('age', descending: true)
+    ->orderByKey('age', true) // ou ->orderByDescending('age')
     ->toArray();
 
 // 2. Ordenação simples por chave com string (retrocompatível)
@@ -365,8 +383,7 @@ $itensPorPagina = 10;
 $resultado = LinqPHP::from($vendas)
     ->where(['status', '=', 'concluido'])
     ->orderByKey('id_venda')
-    ->skip(($pagina - 1) * $itensPorPagina)
-    ->take($itensPorPagina)
+    ->page($pagina, $itensPorPagina) // atalho para ->skip(($pagina - 1) * $itensPorPagina)->take($itensPorPagina)
     ->toArray();
 ```
 
@@ -438,6 +455,21 @@ $maiorEstoque   = LinqPHP::from($produtos)->max('estoque');
 
 // Suportam também closures dinâmicas calculadas:
 $faturamento    = LinqPHP::from($itens)->sum(fn($i) => $i['qtd'] * $i['preco']);
+
+// 5. Operadores complementares (single, singleOrDefault, indexBy, chunk, except, intersect)
+$unico     = LinqPHP::from($data)->single(fn($u) => $u['id'] === 1);
+$mapaPorId = LinqPHP::from($data)->indexBy('id');
+$lotes     = LinqPHP::from($data)->chunk(50);
+$exclusivo = LinqPHP::from($a)->except($b, 'id')->toArray();
+$comuns    = LinqPHP::from($a)->intersect($b, 'id')->toArray();
+
+// 6. Integração nativa PHP (Countable, IteratorAggregate, JsonSerializable)
+$consulta = LinqPHP::from($data)->where(['status', 'active']);
+$total = count($consulta);
+$json  = json_encode($consulta);
+foreach ($consulta as $item) {
+    // iteração direta sem precisar chamar toArray()
+}
 ```
 
 
@@ -449,7 +481,7 @@ O projeto inclui uma interface web completa para experimentação e simulação 
 
 ```bash
 composer start
-# Acesse http://localhost:8000 no seu navegador
+# Acesse http://localhost:8002 no seu navegador
 ```
 
 Na demo interativa você pode simular cenários avançados como Join Triplo, Union All, agregações com GroupBy e testar expressões customizadas com telemetria instantânea de memória e tempo de execução.
