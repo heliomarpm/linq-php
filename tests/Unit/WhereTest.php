@@ -381,4 +381,49 @@ class WhereTest extends TestCase
 
         LinqPHP::from($data)->where(['nome', 'regex', '/^[a-z]+$/'])->toArray();
     }
+
+    public function testWhereStrictOperatorsPreserveCaseSensitivityByDefault(): void
+    {
+        $data = [
+            ['id' => 1, 'code' => 'ABC'],
+            ['id' => 2, 'code' => 'abc'],
+        ];
+
+        $exact = LinqPHP::from($data)->where(['code', '===', 'ABC'])->toArray();
+        $this->assertSame([1], array_column($exact, 'id'));
+
+        $notExact = LinqPHP::from($data)->where(['code', '!==', 'ABC'])->toArray();
+        $this->assertSame([2], array_column($notExact, 'id'));
+    }
+
+    public function testWhereShorthandTuplesAssociativeMapAndFluentShortcuts(): void
+    {
+        $data = [
+            ['id' => 1, 'status' => 'active', 'role' => 'admin', 'age' => 25, 'deleted_at' => null],
+            ['id' => 2, 'status' => 'active', 'role' => 'user', 'age' => 35, 'deleted_at' => '2026-01-01'],
+            ['id' => 3, 'status' => 'inactive', 'role' => 'admin', 'age' => 45, 'deleted_at' => null],
+        ];
+
+        // Mapa associativo
+        $byMap = LinqPHP::from($data)->where(['status' => 'active', 'role' => 'admin'])->toArray();
+        $this->assertSame([1], array_column($byMap, 'id'));
+
+        // Tupla de 2 elementos (shorthand de igualdade)
+        $byTuple = LinqPHP::from($data)->where(['status', 'inactive'])->toArray();
+        $this->assertSame([3], array_column($byTuple, 'id'));
+
+        // Operadores is null / is not null e métodos fluentes
+        $this->assertSame([1, 3], array_column(LinqPHP::from($data)->whereNull('deleted_at')->toArray(), 'id'));
+        $this->assertSame([2], array_column(LinqPHP::from($data)->whereNotNull('deleted_at')->toArray(), 'id'));
+        $this->assertSame([1, 3], array_column(LinqPHP::from($data)->whereIn('role', ['admin'])->toArray(), 'id'));
+        $this->assertSame([2], array_column(LinqPHP::from($data)->whereNotIn('role', ['admin'])->toArray(), 'id'));
+        $this->assertSame([1, 2], array_column(LinqPHP::from($data)->whereBetween('age', 20, 40)->toArray(), 'id'));
+    }
+
+    public function testWhereRejectsInvalidBetweenBounds(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from([['age' => 20]])->where(['age', 'between', [10]]);
+    }
 }

@@ -150,4 +150,17 @@ class ScalarAggregationsTest extends TestCase
 
         $this->assertSame(2, $homeCount);
     }
+
+    public function testScalarAggregationsTreatPhpFunctionNamesAsColumnNames(): void
+    {
+        $data = [
+            ['count' => 10, 'min' => 5, 'max' => 100],
+            ['count' => 25, 'min' => 2, 'max' => 250],
+        ];
+
+        $this->assertSame(35, LinqPHP::from($data)->sum('count'));
+        $this->assertSame(2, LinqPHP::from($data)->min('min'));
+        $this->assertSame(250, LinqPHP::from($data)->max('max'));
+        $this->assertSame(17.5, LinqPHP::from($data)->avg('count'));
+    }
 }

@@ -237,4 +237,19 @@ class OrderByTest extends TestCase
             fn(array $a, array $b): int => $a['age'] <=> $b['age'],
         ]);
     }
+
+    public function testOrderByDescendingShortcut(): void
+    {
+        $result = LinqPHP::from($this->data)->orderByDescending('age')->toArray();
+
+        $this->assertSame([35, 28, 22, 20], array_column($result, 'age'));
+    }
+
+    public function testOrderByKeyDoesNotInvokeGlobalPhpFunctionWhenColumnMissing(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('This field does not exist for sorting.');
+
+        LinqPHP::from($this->data)->orderByKey('count');
+    }
 }

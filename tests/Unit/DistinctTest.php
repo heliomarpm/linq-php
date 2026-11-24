@@ -126,4 +126,19 @@ class DistinctTest extends TestCase
         $this->assertCount(2, $result);
         $this->assertSame([1, 2], array_column($result, 'id'));
     }
+
+    public function testDistinctByStringColumnDistinguishesNullEmptyStringAndFalse(): void
+    {
+        $data = [
+            ['id' => 1, 'tag' => null],
+            ['id' => 2, 'tag' => ''],
+            ['id' => 3, 'tag' => false],
+            ['id' => 4, 'tag' => null],
+        ];
+
+        $result = LinqPHP::from($data)->distinct('tag')->toArray();
+
+        $this->assertCount(3, $result);
+        $this->assertSame([1, 2, 3], array_column($result, 'id'));
+    }
 }

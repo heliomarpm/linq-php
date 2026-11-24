@@ -82,4 +82,21 @@ final class LastTest extends TestCase
 
         $this->assertSame($default, $result);
     }
+
+    public function testLastWithPredicateShortCircuitsFromTheEnd(): void
+    {
+        $calls = 0;
+
+        $result = LinqPHP::from($this->users)->last(
+            static function (array $user) use (&$calls): bool {
+                $calls++;
+
+                return $user['role'] === 'editor';
+            }
+        );
+
+        $this->assertSame($this->users[2], $result);
+        // Avalia apenas o índice 3 (David) e o índice 2 (Carol), parando em seguida
+        $this->assertSame(2, $calls);
+    }
 }

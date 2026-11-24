@@ -221,4 +221,43 @@ class SelectTest extends TestCase
         // Assert - a ordem das chaves na linha projetada deve ser c -> a -> b
         $this->assertSame(['primeiro', 'segundo', 'terceiro'], array_keys($result[0]));
     }
+
+    public function testSelectWithRowClosureProjection(): void
+    {
+        $data = [
+            ['id' => 1, 'qtd' => 2, 'preco' => 15.0],
+            ['id' => 2, 'qtd' => 3, 'preco' => 10.0],
+        ];
+
+        $result = LinqPHP::from($data)
+            ->select(static fn(array $r): array => [
+                'id' => $r['id'],
+                'total' => $r['qtd'] * $r['preco'],
+            ])
+            ->toArray();
+
+        $this->assertSame([
+            ['id' => 1, 'total' => 30.0],
+            ['id' => 2, 'total' => 30.0],
+        ], $result);
+    }
+
+    public function testSelectWithHybridComputedColumns(): void
+    {
+        $data = [
+            ['id' => 1, 'qtd' => 2, 'preco' => 25.0],
+        ];
+
+        $result = LinqPHP::from($data)
+            ->select([
+                'id' => 'codigo',
+                'qtd',
+                'subtotal' => static fn(array $r): float => $r['qtd'] * $r['preco'],
+            ], strict: true)
+            ->toArray();
+
+        $this->assertSame([
+            ['codigo' => 1, 'qtd' => 2, 'subtotal' => 50.0],
+        ], $result);
+    }
 }

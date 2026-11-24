@@ -1,15 +1,28 @@
 <?php
 
+declare(strict_types=1);
+
 namespace HeliomarPM\LinqPHP;
 
+use ArrayIterator;
 use Closure;
+use Countable;
 use InvalidArgumentException;
+use IteratorAggregate;
+use JsonSerializable;
+use OverflowException;
 use ReflectionFunction;
 use stdClass;
+use Traversable;
 use UnderflowException;
 
-class LinqPHP
+/**
+ * @implements IteratorAggregate<int, array<string, mixed>>
+ */
+class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 {
+    private static ?bool $hasMbString = null;
+
     /** @var list<array<string, mixed>> */
     private array $data;
     private readonly float $startTime;
@@ -21,7 +34,7 @@ class LinqPHP
     public function __construct(array $data)
     {
         $this->startTime = microtime(true);
-        $this->startMemory = memory_get_usage(true);
+        $this->startMemory = memory_get_usage(false);
         $this->setData($data);
     }
 
@@ -206,18 +219,138 @@ class LinqPHP
         }
 
         // ============================
-        // Indexa RIGHT (Fast Path para chave simples)
+        // Fast-path para chave simples (sem branches de tipo de chave dentro do loop)
         // ============================
-        $singleRight = count($rightFields) === 1 ? $rightFields[0] : null;
+        if (count($rightFields) === 1 && count($leftFields) === 1) {
+            $singleRight = $rightFields[0];
+            $singleLeft = $leftFields[0];
+
+            $rightIndex = [];
+            foreach ($joinData as $r) {
+                $val = $r[$singleRight] ?? null;
+                if (is_int($val) || is_string($val)) {
+                    $rightIndex[$val][] = $r;
+                } elseif ($val !== null) {
+                    $rightIndex[$this->encodeHashKey($val)][] = $r;
+                }
+            }
+
+            $result = [];
+
+            if ($joinType === JoinType::INNER) {
+                foreach ($this->data as $l) {
+                    $val = $l[$singleLeft] ?? null;
+                    if (is_int($val) || is_string($val)) {
+                        if (isset($rightIndex[$val])) {
+                            foreach ($rightIndex[$val] as $r) {
+                                $result[] = array_merge($l, $r);
+                            }
+                        }
+                    } elseif ($val !== null) {
+                        $key = $this->encodeHashKey($val);
+                        if (isset($rightIndex[$key])) {
+                            foreach ($rightIndex[$key] as $r) {
+                                $result[] = array_merge($l, $r);
+                            }
+                        }
+                    }
+                }
+
+                $this->data = $result;
+                return $this;
+            }
+
+            $rightKeys = $joinData !== [] ? array_keys($joinData[0]) : [];
+            $leftKeysSample = $this->data !== [] ? array_keys($this->data[0]) : [];
+            $leftKeysCount = count($leftKeysSample);
+            $rightNullTemplate = $joinData !== []
+                ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
+                : [];
+
+            if ($joinType === JoinType::LEFT) {
+                foreach ($this->data as $l) {
+                    $val = $l[$singleLeft] ?? null;
+                    if (is_int($val) || is_string($val)) {
+                        if (isset($rightIndex[$val])) {
+                            foreach ($rightIndex[$val] as $r) {
+                                $result[] = array_merge($l, $r);
+                            }
+                            continue;
+                        }
+                    } elseif ($val !== null) {
+                        $key = $this->encodeHashKey($val);
+                        if (isset($rightIndex[$key])) {
+                            foreach ($rightIndex[$key] as $r) {
+                                $result[] = array_merge($l, $r);
+                            }
+                            continue;
+                        }
+                    }
+
+                    $nullFill = count($l) === $leftKeysCount
+                        ? $rightNullTemplate
+                        : $this->nullFillRightOnly($l, $joinData);
+                    $result[] = array_merge($l, $nullFill);
+                }
+
+                $this->data = $result;
+                return $this;
+            }
+
+            // RIGHT ou FULL com chave simples
+            $matchedRightKeys = [];
+            $isFull = $joinType === JoinType::FULL;
+            $rightKeysCount = count($rightKeys);
+            $leftNullTemplate = $this->data !== []
+                ? array_fill_keys(array_diff($leftKeysSample, $rightKeys), null)
+                : [];
+
+            foreach ($this->data as $l) {
+                $val = $l[$singleLeft] ?? null;
+                $key = is_int($val) || is_string($val) ? $val : ($val === null ? null : $this->encodeHashKey($val));
+
+                if ($key !== null && isset($rightIndex[$key])) {
+                    foreach ($rightIndex[$key] as $r) {
+                        $result[] = array_merge($l, $r);
+                    }
+                    $matchedRightKeys[$key] = true;
+                } elseif ($isFull) {
+                    $nullFill = count($l) === $leftKeysCount
+                        ? $rightNullTemplate
+                        : $this->nullFillRightOnly($l, $joinData);
+                    $result[] = array_merge($l, $nullFill);
+                }
+            }
+
+            foreach ($joinData as $r) {
+                $val = $r[$singleRight] ?? null;
+                $key = is_int($val) || is_string($val) ? $val : ($val === null ? null : $this->encodeHashKey($val));
+
+                if ($key === null || !isset($matchedRightKeys[$key])) {
+                    $nullFill = count($r) === $rightKeysCount
+                        ? $leftNullTemplate
+                        : $this->nullFillRightOnly($r, $this->data);
+                    $result[] = array_merge($nullFill, $r);
+                }
+            }
+
+            $this->data = $result;
+            return $this;
+        }
+
+        // ============================
+        // Caminho de chave composta (Multi-Key)
+        // ============================
         $rightIndex = [];
         foreach ($joinData as $r) {
-            $key = $singleRight !== null ? (string)($r[$singleRight] ?? '') : $this->buildCompositeKey($r, $rightFields);
-            $rightIndex[$key][] = $r;
+            $key = $this->buildJoinCompositeKey($r, $rightFields);
+            if ($key !== null) {
+                $rightIndex[$key][] = $r;
+            }
         }
 
         $result = [];
         $matchedRightKeys = [];
-        $singleLeft = count($leftFields) === 1 ? $leftFields[0] : null;
 
         $isLeftOrFull = in_array($joinType, [JoinType::LEFT, JoinType::FULL], true);
         $isRightOrFull = in_array($joinType, [JoinType::RIGHT, JoinType::FULL], true);
@@ -234,17 +367,16 @@ class LinqPHP
             ? array_fill_keys(array_diff($leftKeysSample, $rightKeys), null)
             : [];
 
-        // ============================
-        // INNER / LEFT / FULL
-        // ============================
         foreach ($this->data as $l) {
-            $key = $singleLeft !== null ? (string)($l[$singleLeft] ?? '') : $this->buildCompositeKey($l, $leftFields);
+            $key = $this->buildJoinCompositeKey($l, $leftFields);
 
-            if (isset($rightIndex[$key])) {
+            if ($key !== null && isset($rightIndex[$key])) {
                 foreach ($rightIndex[$key] as $r) {
                     $result[] = array_merge($l, $r);
                 }
-                $matchedRightKeys[$key] = true;
+                if ($isRightOrFull) {
+                    $matchedRightKeys[$key] = true;
+                }
             } elseif ($isLeftOrFull) {
                 $nullFill = count($l) === $leftKeysCount
                     ? $rightNullTemplate
@@ -253,14 +385,11 @@ class LinqPHP
             }
         }
 
-        // ============================
-        // RIGHT / FULL
-        // ============================
         if ($isRightOrFull) {
             foreach ($joinData as $r) {
-                $key = $singleRight !== null ? (string)($r[$singleRight] ?? '') : $this->buildCompositeKey($r, $rightFields);
+                $key = $this->buildJoinCompositeKey($r, $rightFields);
 
-                if (!isset($matchedRightKeys[$key])) {
+                if ($key === null || !isset($matchedRightKeys[$key])) {
                     $nullFill = count($r) === $rightKeysCount
                         ? $leftNullTemplate
                         : $this->nullFillRightOnly($r, $this->data);
@@ -418,29 +547,204 @@ class LinqPHP
      */
     public function where(array|callable $conditions, bool $caseSensitive = false): self
     {
-        // Fast-path 1: Se for uma closure/função única, executa direto sem wrapper
-        if (is_callable($conditions) && !is_array($conditions)) {
+        // Fast-path 1: Se for uma closure/função única, executa direto em C via array_filter
+        if (!is_array($conditions)) {
             $this->data = array_values(array_filter($this->data, $conditions));
+            return $this;
+        }
+
+        if ($conditions === []) {
             return $this;
         }
 
         $normalizedConditions = $this->normalizeWhereConditions($conditions, $caseSensitive);
 
-        // Fast-path 2: Condição única estruturada (ex: ['status', '=', 'concluido'])
-        if (count($normalizedConditions) === 1 && is_array($normalizedConditions[0]) && count($normalizedConditions[0]) === 3) {
+        // Fast-path 2: Condição única estruturada (switch fora do loop para eliminar chamadas por item)
+        if (count($normalizedConditions) === 1 && is_array($normalizedConditions[0]) && count($normalizedConditions[0]) === 4) {
             $cond = $normalizedConditions[0];
             $key = $cond[0];
             $operator = $cond[1];
             $value = $cond[2];
+            $needsLower = (bool)$cond[3];
 
             $filtered = [];
-            foreach ($this->data as $item) {
-                $itemValue = $item[$key] ?? null;
-                if (!$caseSensitive && is_string($itemValue)) {
-                    $itemValue = $this->toLower($itemValue);
+            if (!$needsLower) {
+                switch ($operator) {
+                    case '=':
+                    case '==':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) == $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case '===':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) === $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case '!=':
+                    case '<>':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) != $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case '!==':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) !== $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case '>':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) > $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case '>=':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) >= $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case '<':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) < $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case '<=':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) <= $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case 'is null':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) === null) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case 'is not null':
+                        foreach ($this->data as $item) {
+                            if (($item[$key] ?? null) !== null) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case 'in':
+                        if (is_array($value) && isset($value['map'], $value['raw'])) {
+                            $map = $value['map'];
+                            $raw = $value['raw'];
+                            foreach ($this->data as $item) {
+                                $iv = $item[$key] ?? null;
+                                if ((is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true))) {
+                                    $filtered[] = $item;
+                                }
+                            }
+                        } else {
+                            foreach ($this->data as $item) {
+                                if ($this->evaluateIn($item[$key] ?? null, $value)) {
+                                    $filtered[] = $item;
+                                }
+                            }
+                        }
+                        break;
+                    case 'not in':
+                        if (is_array($value) && isset($value['map'], $value['raw'])) {
+                            $map = $value['map'];
+                            $raw = $value['raw'];
+                            foreach ($this->data as $item) {
+                                $iv = $item[$key] ?? null;
+                                if (!((is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true)))) {
+                                    $filtered[] = $item;
+                                }
+                            }
+                        } else {
+                            foreach ($this->data as $item) {
+                                if (!$this->evaluateIn($item[$key] ?? null, $value)) {
+                                    $filtered[] = $item;
+                                }
+                            }
+                        }
+                        break;
+                    default:
+                        foreach ($this->data as $item) {
+                            if ($this->evaluateOperatorMatch($item[$key] ?? null, $operator, $value)) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
                 }
-                if ($this->evaluateOperatorMatch($itemValue, $operator, $value)) {
-                    $filtered[] = $item;
+            } else {
+                $lowerCache = [];
+                switch ($operator) {
+                    case '=':
+                    case '==':
+                        foreach ($this->data as $item) {
+                            $itemValue = $item[$key] ?? null;
+                            if (is_string($itemValue)) {
+                                if (isset($lowerCache[$itemValue])) {
+                                    $itemValue = $lowerCache[$itemValue];
+                                } else {
+                                    if (count($lowerCache) > 2048) {
+                                        $lowerCache = [];
+                                    }
+                                    $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
+                                }
+                            }
+                            if ($itemValue == $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    case '!=':
+                    case '<>':
+                        foreach ($this->data as $item) {
+                            $itemValue = $item[$key] ?? null;
+                            if (is_string($itemValue)) {
+                                if (isset($lowerCache[$itemValue])) {
+                                    $itemValue = $lowerCache[$itemValue];
+                                } else {
+                                    if (count($lowerCache) > 2048) {
+                                        $lowerCache = [];
+                                    }
+                                    $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
+                                }
+                            }
+                            if ($itemValue != $value) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
+                    default:
+                        foreach ($this->data as $item) {
+                            $itemValue = $item[$key] ?? null;
+                            if (is_string($itemValue)) {
+                                if (isset($lowerCache[$itemValue])) {
+                                    $itemValue = $lowerCache[$itemValue];
+                                } else {
+                                    if (count($lowerCache) > 2048) {
+                                        $lowerCache = [];
+                                    }
+                                    $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
+                                }
+                            }
+                            if ($this->evaluateOperatorMatch($itemValue, $operator, $value)) {
+                                $filtered[] = $item;
+                            }
+                        }
+                        break;
                 }
             }
 
@@ -448,36 +752,71 @@ class LinqPHP
             return $this;
         }
 
-        $resultadosFiltrados = array_filter(
-            $this->data,
-            fn(array $item): bool => $this->matchesConditions($item, $normalizedConditions, $caseSensitive)
-        );
+        $filtered = [];
+        $lowerCache = [];
+        foreach ($this->data as $item) {
+            if ($this->matchesConditions($item, $normalizedConditions, $lowerCache)) {
+                $filtered[] = $item;
+            }
+        }
 
-        $this->data = array_values($resultadosFiltrados);
+        $this->data = $filtered;
         return $this;
     }
 
     /**
+     * Filtra registros cujo valor do campo pertença à lista informada (lookup O(1)).
+     *
+     * @param list<mixed> $values
+     */
+    public function whereIn(string $field, array $values, bool $caseSensitive = false): self
+    {
+        return $this->where([$field, 'in', $values], $caseSensitive);
+    }
+
+    /**
+     * Filtra registros cujo valor do campo não pertença à lista informada (lookup O(1)).
+     *
+     * @param list<mixed> $values
+     */
+    public function whereNotIn(string $field, array $values, bool $caseSensitive = false): self
+    {
+        return $this->where([$field, 'not in', $values], $caseSensitive);
+    }
+
+    /**
+     * Filtra registros cujo valor do campo esteja dentro do intervalo fechado [$min, $max].
+     */
+    public function whereBetween(string $field, mixed $min, mixed $max): self
+    {
+        return $this->where([$field, 'between', [$min, $max]]);
+    }
+
+    /**
+     * Filtra registros cujo valor do campo seja null ou ausente.
+     */
+    public function whereNull(string $field): self
+    {
+        return $this->where([$field, 'is null', null]);
+    }
+
+    /**
+     * Filtra registros cujo valor do campo não seja null.
+     */
+    public function whereNotNull(string $field): self
+    {
+        return $this->where([$field, 'is not null', null]);
+    }
+
+    /**
      * Agrupa os dados com base nos campos especificados e realiza agregações (sum, count, max, min, avg).
+     * Suporta aliases nas agregações via `['campo_origem' => 'alias_destino']`.
      *
      * @param list<string> $groupingFields Os campos para agrupar os dados.
-     * @param array<string, list<string>> $aggregations As agregações a serem realizadas nos dados.
+     * @param array<string, array<int|string, string>> $aggregations As agregações a serem realizadas nos dados.
      *
      * @return LinqPHP A instância atual da classe.
-     *
-     * * Exemplo de uso:
-     * ```php
-     * $data = [
-     *     ['id' => 1, 'name' => 'John', 'age' => 25],
-     *     ['id' => 2, 'name' => 'Jane', 'age' => 30],
-     *     ['id' => 3, 'name' => 'John', 'age' => 35],
-     * ];
-     *
-     * $groupFields = ['name'];
-     * $aggregations = ['sum' => ['age']];
-     *
-     * $result = LinqPHP::from($data)->groupBy($groupFields, $aggregations)->toArray();;
-     * ```
+     * @throws InvalidArgumentException Quando uma operação de agregação não for suportada.
      */
     public function groupBy(array $groupingFields, array $aggregations = []): self
     {
@@ -485,147 +824,195 @@ class LinqPHP
             return $this;
         }
 
-        $groupedResult = [];
-        $hasAggregations = $aggregations !== [];
-        $isGlobal = ($groupingFields === []);
-        $compiledAggregations = [];
-        $hasAvg = false;
-        $avgAccumulators = [];
+        if ($aggregations === []) {
+            $this->data = $this->accumulateDefaultGroups($groupingFields);
+            return $this;
+        }
 
-        if ($hasAggregations) {
-            $allAggFields = [];
-            foreach ($aggregations as $fields) {
-                if (is_array($fields)) {
-                    foreach ($fields as $field) {
-                        $allAggFields[] = $field;
+        $opMap = ['sum' => 0, 'count' => 1, 'max' => 2, 'min' => 3, 'avg' => 4];
+        $unaliasedFields = [];
+
+        foreach ($aggregations as $operation => $fields) {
+            $op = strtolower($operation);
+            if (!isset($opMap[$op])) {
+                throw new InvalidArgumentException("Unsupported aggregation operation: {$operation}");
+            }
+            if (is_array($fields)) {
+                foreach ($fields as $key => $fieldOrAlias) {
+                    if (is_int($key)) {
+                        $unaliasedFields[] = $fieldOrAlias;
                     }
                 }
             }
-            $valueCounts = array_count_values($allAggFields);
-            $duplicatedFields = array_keys(array_filter($valueCounts, fn(int $count): bool => $count > 1));
+        }
 
-            foreach ($aggregations as $operation => $fields) {
-                $op = strtolower($operation);
-                if ($op === 'avg') {
-                    $hasAvg = true;
-                }
-                if (is_array($fields)) {
-                    foreach ($fields as $field) {
-                        $fieldName = in_array($field, $duplicatedFields, true)
+        $valueCounts = array_count_values($unaliasedFields);
+        $duplicatedFields = [];
+        foreach ($valueCounts as $f => $cnt) {
+            if ($cnt > 1) {
+                $duplicatedFields[(string)$f] = true;
+            }
+        }
+
+        /** @var list<array{0: int, 1: string, 2: string}> $compiledAggregations */
+        $compiledAggregations = [];
+        /** @var array<string, mixed> $aggInitTemplate */
+        $aggInitTemplate = [];
+        $hasAvg = false;
+
+        foreach ($aggregations as $operation => $fields) {
+            $op = strtolower($operation);
+            $opCode = $opMap[$op];
+            if ($opCode === 4) {
+                $hasAvg = true;
+            }
+            if (is_array($fields)) {
+                foreach ($fields as $key => $fieldOrAlias) {
+                    if (is_int($key)) {
+                        $field = $fieldOrAlias;
+                        $fieldName = isset($duplicatedFields[$field])
                             ? $field . "_({$op})"
                             : $field;
-                        $compiledAggregations[] = [
-                            'op'        => $op,
-                            'field'     => $field,
-                            'fieldName' => $fieldName,
-                        ];
+                    } else {
+                        $field = (string)$key;
+                        $fieldName = $fieldOrAlias;
+                    }
+                    $compiledAggregations[] = [$opCode, $field, $fieldName];
+                    if ($opCode === 0) {
+                        $aggInitTemplate[$fieldName] = 0.0;
+                    } elseif ($opCode === 1) {
+                        $aggInitTemplate[$fieldName] = 0;
+                    } else {
+                        $aggInitTemplate[$fieldName] = null;
                     }
                 }
             }
         }
 
-        if ($isGlobal) {
-            // Fast-path para Totalizador Global (sem campos de agrupamento)
-            $groupKey = '0';
-            $groupedResult[$groupKey] = [];
-            foreach ($this->data as $item) {
-                if (!$hasAggregations) {
-                    $this->groupByDefaultAggregations($groupedResult, $groupKey, $groupingFields, $item);
-                } else {
-                    $this->groupByCustomAggregations($groupedResult, $groupKey, $compiledAggregations, $item, $avgAccumulators);
-                }
-            }
-        } elseif (count($groupingFields) === 1) {
-            // Fast-path para agrupamento por chave única (Single-Key)
+        // Ultra fast-path: chave única + 1 soma (sem chamadas de método por linha)
+        if (count($groupingFields) === 1 && count($compiledAggregations) === 1 && $compiledAggregations[0][0] === 0) {
             $singleField = $groupingFields[0];
+            [, $sumField, $outField] = $compiledAggregations[0];
+            $groupedResult = [];
+
             foreach ($this->data as $item) {
                 $val = $item[$singleField] ?? null;
-                $groupKey = (string)$val;
+                $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
 
-                $groupedResult[$groupKey] ??= [$singleField => $val];
-
-                if (!$hasAggregations) {
-                    $this->groupByDefaultAggregations($groupedResult, $groupKey, $groupingFields, $item);
+                if (!isset($groupedResult[$gk])) {
+                    $groupedResult[$gk] = [$singleField => $val, $outField => (float)($item[$sumField] ?? 0)];
                 } else {
-                    $this->groupByCustomAggregations($groupedResult, $groupKey, $compiledAggregations, $item, $avgAccumulators);
+                    $groupedResult[$gk][$outField] += (float)($item[$sumField] ?? 0);
                 }
             }
-        } else {
-            // Agrupamento composto (Multi-Key)
-            foreach ($this->data as $item) {
-                $groupHeader = [];
-                foreach ($groupingFields as $field) {
-                    $val = $item[$field] ?? null;
-                    $groupHeader[$field] = $val;
-                }
-                $groupKey = $this->buildCompositeKey($item, $groupingFields);
 
-                $groupedResult[$groupKey] ??= $groupHeader;
-
-                if (!$hasAggregations) {
-                    $this->groupByDefaultAggregations($groupedResult, $groupKey, $groupingFields, $item);
-                } else {
-                    $this->groupByCustomAggregations($groupedResult, $groupKey, $compiledAggregations, $item, $avgAccumulators);
-                }
-            }
+            $this->data = array_values($groupedResult);
+            return $this;
         }
 
-        // Calcular médias em O(1) de memória
-        if ($hasAvg) {
-            $this->resolveGroupAverages($groupedResult, $avgAccumulators);
-        }
-
-        $this->data = array_values($groupedResult);
+        $this->data = $this->accumulateCustomGroups(
+            $groupingFields,
+            $compiledAggregations,
+            $aggInitTemplate,
+            $hasAvg
+        );
         return $this;
     }
 
     /**
-     * Seleciona os elementos do array de dados com base nas chaves fornecidas.
-     * Use `strict: true` para garantir que os dados existam. Uma exceção será lançada
-     * caso alguma das chaves solicitadas não exista em pelo menos um item.
+     * Seleciona os elementos do array de dados com base nas chaves fornecidas ou projeta cada linha via closure.
      *
-     * Suporta aliases no formato ['campo_origem' => 'alias_destino'] ou formato híbrido
-     * misturando chaves numéricas (sem alias) e associativas (com alias).
-     *
-     * @param array<int|string, string> $selectors Lista de chaves a serem selecionadas ou mapa ['origem' => 'alias'], array vazio retorna todas.
-     * @param bool $strict     Define o comportamento estrito da seleção.
-     *                         - false (padrão): chaves inexistentes retornam `null`
-     *                         - true: lança InvalidArgumentException se alguma chave não existir
+     * @param array<int|string, string|callable>|(callable(array<string, mixed>): array<string, mixed>) $selectors
+     * @param bool $strict Define o comportamento estrito da seleção.
      *
      * @return LinqPHP Retorna a instância atual para encadeamento (fluent interface).
-     * @throws InvalidArgumentException Quando strict = true e uma ou mais chaves não existem.
-     *
-     * * Exemplo de uso:
-     * ```php
-     * $data = [
-     *     ['id' => 1, 'name' => 'John', 'age' => 25],
-     *     ['id' => 2, 'name' => 'Jane', 'age' => 30],
-     * ];
-     *
-     * // Seleção simples:
-     * $result = LinqPHP::from($data)->select(['name'])->toArray();
-     *
-     * // Seleção com aliases:
-     * $result = LinqPHP::from($data)->select(['id' => 'codigo', 'name' => 'nome_completo'])->toArray();
-     *
-     * // Seleção híbrida:
-     * $result = LinqPHP::from($data)->select(['id' => 'codigo', 'name'])->toArray();
-     * ```
+     * @throws InvalidArgumentException Quando strict = true e uma ou mais chaves não existem, ou quando uma closure de linha não retorna array.
      */
-    public function select(array $selectors = [], bool $strict = false): self
+    public function select(array|callable $selectors = [], bool $strict = false): self
     {
+        if (!is_array($selectors)) {
+            return $this->projectWithCallable($selectors);
+        }
+
         if ($selectors === []) {
             return $this;
         }
 
-        // Caminho ultra-rápido quando não há aliases (chaves indexadas numericamente)
-        if (array_is_list($selectors)) {
-            $resultItems = [];
+        if (count($selectors) === 2 && isset($selectors[0]) && is_object($selectors[0]) && is_callable($selectors)) {
+            return $this->projectWithCallable($selectors);
+        }
 
-            // Fast-path para projeção de coluna única
-            if (count($selectors) === 1) {
-                $col = $selectors[0];
-                if ($strict) {
+        // Caminho ultra-rápido quando não há aliases nem closures (lista de strings)
+        if (array_is_list($selectors)) {
+            $selCount = count($selectors);
+
+            // Fast-path unrolled para 1 a 4 colunas em modo padrão
+            if (!$strict) {
+                if ($selCount === 1 && is_string($selectors[0])) {
+                    $c0 = $selectors[0];
+                    $resultItems = [];
+                    foreach ($this->data as $item) {
+                        $resultItems[] = [$c0 => $item[$c0] ?? null];
+                    }
+                    $this->data = $resultItems;
+                    return $this;
+                }
+
+                if ($selCount === 2 && is_string($selectors[0]) && is_string($selectors[1])) {
+                    [$c0, $c1] = $selectors;
+                    $resultItems = [];
+                    foreach ($this->data as $item) {
+                        $resultItems[] = [$c0 => $item[$c0] ?? null, $c1 => $item[$c1] ?? null];
+                    }
+                    $this->data = $resultItems;
+                    return $this;
+                }
+
+                if ($selCount === 3 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2])) {
+                    [$c0, $c1, $c2] = $selectors;
+                    $resultItems = [];
+                    foreach ($this->data as $item) {
+                        $resultItems[] = [
+                            $c0 => $item[$c0] ?? null,
+                            $c1 => $item[$c1] ?? null,
+                            $c2 => $item[$c2] ?? null,
+                        ];
+                    }
+                    $this->data = $resultItems;
+                    return $this;
+                }
+
+                if ($selCount === 4 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2]) && is_string($selectors[3])) {
+                    [$c0, $c1, $c2, $c3] = $selectors;
+                    $resultItems = [];
+                    foreach ($this->data as $item) {
+                        $resultItems[] = [
+                            $c0 => $item[$c0] ?? null,
+                            $c1 => $item[$c1] ?? null,
+                            $c2 => $item[$c2] ?? null,
+                            $c3 => $item[$c3] ?? null,
+                        ];
+                    }
+                    $this->data = $resultItems;
+                    return $this;
+                }
+            }
+
+            $allStrings = true;
+            foreach ($selectors as $sel) {
+                if (!is_string($sel)) {
+                    $allStrings = false;
+                    break;
+                }
+            }
+
+            if ($allStrings) {
+                /** @var list<string> $stringSelectors */
+                $stringSelectors = $selectors;
+                $resultItems = [];
+
+                if ($selCount === 1) {
+                    $col = $stringSelectors[0];
                     foreach ($this->data as $item) {
                         if (!array_key_exists($col, $item)) {
                             throw new InvalidArgumentException(
@@ -634,34 +1021,115 @@ class LinqPHP
                         }
                         $resultItems[] = [$col => $item[$col]];
                     }
+                } elseif ($strict) {
+                    $selectorKeys = array_flip($stringSelectors);
+                    foreach ($this->data as $item) {
+                        $missingKeys = array_diff_key($selectorKeys, $item);
+                        if ($missingKeys !== []) {
+                            throw new InvalidArgumentException(
+                                'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
+                            );
+                        }
+
+                        $row = [];
+                        foreach ($stringSelectors as $col) {
+                            $row[$col] = $item[$col];
+                        }
+                        $resultItems[] = $row;
+                    }
                 } else {
                     foreach ($this->data as $item) {
-                        $resultItems[] = [$col => $item[$col] ?? null];
+                        $row = [];
+                        foreach ($stringSelectors as $col) {
+                            $row[$col] = $item[$col] ?? null;
+                        }
+                        $resultItems[] = $row;
                     }
                 }
-            } elseif ($strict) {
-                $selectorKeys = array_flip($selectors);
+
+                $this->data = $resultItems;
+                return $this;
+            }
+        }
+
+        // Caminho com aliases sem closures computadas (fast-path direto)
+        $hasComputed = false;
+        foreach ($selectors as $aliasOrField) {
+            if ($this->isCallableObjectOrArray($aliasOrField)) {
+                $hasComputed = true;
+                break;
+            }
+        }
+
+        if (!$hasComputed) {
+            /** @var array<string, string> $mapping */
+            $mapping = [];
+            foreach ($selectors as $origKey => $aliasOrField) {
+                if (!is_string($aliasOrField)) {
+                    throw new InvalidArgumentException('Select field or alias must be a string or callable.');
+                }
+                if (is_int($origKey)) {
+                    $mapping[$aliasOrField] = $aliasOrField;
+                } else {
+                    $mapping[(string)$origKey] = $aliasOrField;
+                }
+            }
+
+            $resultItems = [];
+
+            if ($strict) {
+                $origKeysFlip = array_flip(array_keys($mapping));
                 foreach ($this->data as $item) {
-                    $missingKeys = array_diff_key($selectorKeys, $item);
+                    $missingKeys = array_diff_key($origKeysFlip, $item);
                     if ($missingKeys !== []) {
                         throw new InvalidArgumentException(
                             'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
                         );
                     }
 
-                    $row = [];
-                    foreach ($selectors as $col) {
-                        $row[$col] = $item[$col];
+                    $selectedItem = [];
+                    foreach ($mapping as $origField => $aliasField) {
+                        $selectedItem[$aliasField] = $item[$origField];
                     }
-                    $resultItems[] = $row;
+                    $resultItems[] = $selectedItem;
                 }
             } else {
-                foreach ($this->data as $item) {
-                    $row = [];
-                    foreach ($selectors as $col) {
-                        $row[$col] = $item[$col] ?? null;
+                $mapCount = count($mapping);
+                if ($mapCount === 2) {
+                    $origFields = array_keys($mapping);
+                    $s0 = $origFields[0];
+                    $s1 = $origFields[1];
+                    $a0 = $mapping[$s0];
+                    $a1 = $mapping[$s1];
+                    foreach ($this->data as $item) {
+                        $resultItems[] = [
+                            $a0 => $item[$s0] ?? null,
+                            $a1 => $item[$s1] ?? null,
+                        ];
                     }
-                    $resultItems[] = $row;
+                } elseif ($mapCount === 3) {
+                    $origFields = array_keys($mapping);
+                    $s0 = $origFields[0];
+                    $s1 = $origFields[1];
+                    $s2 = $origFields[2];
+                    $a0 = $mapping[$s0];
+                    $a1 = $mapping[$s1];
+                    $a2 = $mapping[$s2];
+                    foreach ($this->data as $item) {
+                        $resultItems[] = [
+                            $a0 => $item[$s0] ?? null,
+                            $a1 => $item[$s1] ?? null,
+                            $a2 => $item[$s2] ?? null,
+                        ];
+                    }
+                } else {
+                    foreach ($this->data as $item) {
+                        $selectedItem = [];
+                        foreach ($mapping as $origField => $aliasField) {
+                            $selectedItem[$aliasField] = $item[$origField] ?? null;
+                        }
+                        $resultItems[] = $selectedItem;
+                    }
                 }
             }
 
@@ -669,20 +1137,49 @@ class LinqPHP
             return $this;
         }
 
-        // Caminho com aliases: normaliza ['id_venda' => 'Id', 'nome_produto']
-        $mapping = [];
+        // Caminho com aliases e/ou colunas calculadas via closure:
+        // ex.: ['id_venda' => 'Id', 'nome_produto', 'subtotal' => fn($r) => $r['qtd'] * $r['preco']]
+        /** @var list<array{type: 'field'|'computed', source: string|null, alias: string, callable: callable|null}> $plan */
+        $plan = [];
+        /** @var list<string> $requiredSourceFields */
+        $requiredSourceFields = [];
+
         foreach ($selectors as $origKey => $aliasOrField) {
-            if (is_int($origKey)) {
-                $mapping[$aliasOrField] = $aliasOrField;
+            if ($this->isCallableObjectOrArray($aliasOrField)) {
+                if (!is_string($origKey) || $origKey === '') {
+                    throw new InvalidArgumentException('Computed select columns must define a non-empty string alias.');
+                }
+                $plan[] = [
+                    'type' => 'computed',
+                    'source' => null,
+                    'alias' => $origKey,
+                    'callable' => $aliasOrField,
+                ];
+            } elseif (is_int($origKey)) {
+                $field = is_string($aliasOrField) ? $aliasOrField : '';
+                $plan[] = [
+                    'type' => 'field',
+                    'source' => $field,
+                    'alias' => $field,
+                    'callable' => null,
+                ];
+                $requiredSourceFields[] = $field;
             } else {
-                $mapping[$origKey] = $aliasOrField;
+                $source = (string)$origKey;
+                $plan[] = [
+                    'type' => 'field',
+                    'source' => $source,
+                    'alias' => is_string($aliasOrField) ? $aliasOrField : '',
+                    'callable' => null,
+                ];
+                $requiredSourceFields[] = $source;
             }
         }
 
         $resultItems = [];
 
         if ($strict) {
-            $origKeysFlip = array_flip(array_keys($mapping));
+            $origKeysFlip = array_flip($requiredSourceFields);
             foreach ($this->data as $item) {
                 $missingKeys = array_diff_key($origKeysFlip, $item);
                 if ($missingKeys !== []) {
@@ -692,16 +1189,24 @@ class LinqPHP
                 }
 
                 $selectedItem = [];
-                foreach ($mapping as $origField => $aliasField) {
-                    $selectedItem[$aliasField] = $item[$origField];
+                foreach ($plan as $entry) {
+                    if ($entry['type'] === 'computed' && $entry['callable'] !== null) {
+                        $selectedItem[$entry['alias']] = ($entry['callable'])($item);
+                    } elseif ($entry['source'] !== null) {
+                        $selectedItem[$entry['alias']] = $item[$entry['source']];
+                    }
                 }
                 $resultItems[] = $selectedItem;
             }
         } else {
             foreach ($this->data as $item) {
                 $selectedItem = [];
-                foreach ($mapping as $origField => $aliasField) {
-                    $selectedItem[$aliasField] = $item[$origField] ?? null;
+                foreach ($plan as $entry) {
+                    if ($entry['type'] === 'computed' && $entry['callable'] !== null) {
+                        $selectedItem[$entry['alias']] = ($entry['callable'])($item);
+                    } elseif ($entry['source'] !== null) {
+                        $selectedItem[$entry['alias']] = $item[$entry['source']] ?? null;
+                    }
                 }
                 $resultItems[] = $selectedItem;
             }
@@ -746,18 +1251,19 @@ class LinqPHP
         $resultItems = [];
 
         if (is_string($keySelector)) {
-            // Fast-path: deduplicação por coluna escalar — O(1) via lookup direto, sem serialize()
+            // Fast-path: deduplicação por coluna escalar — O(1) via lookup direto sem colisão null/''/false
             foreach ($this->data as $item) {
-                $key = (string)($item[$keySelector] ?? '');
+                $val = $item[$keySelector] ?? null;
+                $key = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
                 if (!isset($seenItems[$key])) {
                     $seenItems[$key] = true;
                     $resultItems[] = $item;
                 }
             }
-        } elseif (is_callable($keySelector)) {
+        } elseif ($this->isCallableObjectOrArray($keySelector)) {
             // Deduplicação por closure projetora de chave
             foreach ($this->data as $item) {
-                $key = (string)$keySelector($item);
+                $key = $this->encodeHashKey($keySelector($item));
                 if (!isset($seenItems[$key])) {
                     $seenItems[$key] = true;
                     $resultItems[] = $item;
@@ -798,11 +1304,16 @@ class LinqPHP
      */
     public function take(int $maxItens): self
     {
-        if ($maxItens < 0) {
-            $maxItens = 0;
+        if ($maxItens <= 0) {
+            $this->data = [];
+            return $this;
         }
 
-        $this->data = array_splice($this->data, 0, $maxItens);
+        if ($maxItens >= count($this->data)) {
+            return $this;
+        }
+
+        $this->data = array_slice($this->data, 0, $maxItens);
         return $this;
     }
 
@@ -821,7 +1332,99 @@ class LinqPHP
             throw new InvalidArgumentException('O número de itens a ignorar não pode ser negativo.');
         }
 
+        if ($count === 0) {
+            return $this;
+        }
+
         $this->data = array_slice($this->data, $count);
+        return $this;
+    }
+
+    /**
+     * Pagina a coleção utilizando página 1-based e quantidade de itens por página.
+     *
+     * @param int $page Número da página (mínimo 1).
+     * @param int $perPage Quantidade de registros por página (mínimo 1).
+     * @return self A própria instância contendo apenas a fatia da página.
+     * @throws InvalidArgumentException Quando $page ou $perPage forem menores que 1.
+     */
+    public function page(int $page, int $perPage): self
+    {
+        if ($page < 1) {
+            throw new InvalidArgumentException('O número da página deve ser maior ou igual a 1.');
+        }
+
+        if ($perPage < 1) {
+            throw new InvalidArgumentException('O número de itens por página deve ser maior ou igual a 1.');
+        }
+
+        $offset = ($page - 1) * $perPage;
+        $this->data = array_slice($this->data, $offset, $perPage);
+        return $this;
+    }
+
+    /**
+     * Remove da coleção atual os registros presentes em $other (diferença de conjuntos em O(N + M)).
+     *
+     * @param list<array<string, mixed>> $other Coleção cujos elementos devem ser excluídos.
+     * @param string|callable|null $keySelector Coluna escalar, closure projetora ou null para comparação integral.
+     * @return self A própria instância contendo os elementos exclusivos da coleção atual.
+     */
+    public function except(array $other, string|callable|null $keySelector = null): self
+    {
+        if ($this->data === []) {
+            return $this;
+        }
+
+        $otherKeys = [];
+        foreach ($other as $item) {
+            $otherKeys[$this->resolveItemSetKey($item, $keySelector)] = true;
+        }
+
+        $seen = [];
+        $result = [];
+        foreach ($this->data as $item) {
+            $key = $this->resolveItemSetKey($item, $keySelector);
+            if (!isset($otherKeys[$key]) && !isset($seen[$key])) {
+                $seen[$key] = true;
+                $result[] = $item;
+            }
+        }
+
+        $this->data = $result;
+        return $this;
+    }
+
+    /**
+     * Mantém na coleção atual apenas os registros também presentes em $other (interseção em O(N + M)).
+     *
+     * @param list<array<string, mixed>> $other Coleção usada para interseção.
+     * @param string|callable|null $keySelector Coluna escalar, closure projetora ou null para comparação integral.
+     * @return self A própria instância contendo os elementos comuns às duas coleções.
+     */
+    public function intersect(array $other, string|callable|null $keySelector = null): self
+    {
+        if ($this->data === [] || $other === []) {
+            $this->data = [];
+            return $this;
+        }
+
+        $otherKeys = [];
+        foreach ($other as $item) {
+            $otherKeys[$this->resolveItemSetKey($item, $keySelector)] = true;
+        }
+
+        $seen = [];
+        $result = [];
+        foreach ($this->data as $item) {
+            $key = $this->resolveItemSetKey($item, $keySelector);
+            if (isset($otherKeys[$key]) && !isset($seen[$key])) {
+                $seen[$key] = true;
+                $result[] = $item;
+            }
+        }
+
+        $this->data = $result;
         return $this;
     }
 
@@ -859,9 +1462,9 @@ class LinqPHP
             return $this;
         }
 
-        $isDesc = is_bool($descending) ? $descending : strtolower((string)$descending) === 'desc';
+        $isDesc = is_bool($descending) ? $descending : strtolower($descending) === 'desc';
 
-        if ($key instanceof Closure || (is_callable($key) && !is_string($key))) {
+        if ($this->isCallableObjectOrArray($key)) {
             $this->sortWithCallable($key, $isDesc);
             return $this;
         }
@@ -870,11 +1473,6 @@ class LinqPHP
         $data = array_column($this->data, $field);
 
         if ($data === []) {
-            if (is_callable($key)) {
-                $this->sortWithCallable($key, $isDesc);
-                return $this;
-            }
-
             throw new InvalidArgumentException('This field does not exist for sorting.');
         }
 
@@ -884,6 +1482,17 @@ class LinqPHP
             array_multisort($data, SORT_DESC, $this->data);
         }
         return $this;
+    }
+
+    /**
+     * Atalho expressivo para ordenação descendente por chave ou closure.
+     *
+     * @param callable|string $key Nome da coluna ou closure de extração/comparação.
+     * @return self A própria instância com os dados ordenados em ordem decrescente.
+     */
+    public function orderByDescending(callable|string $key): self
+    {
+        return $this->orderByKey($key, true);
     }
 
     /**
@@ -924,15 +1533,8 @@ class LinqPHP
             return $this;
         }
 
-        if ($fields instanceof Closure || (is_callable($fields) && !is_string($fields))) {
+        if ($this->isCallableObjectOrArray($fields)) {
             return $this->orderByKey($fields);
-        }
-
-        if (!is_array($fields)) {
-            if (is_callable($fields)) {
-                return $this->orderByKey($fields);
-            }
-            throw new InvalidArgumentException('orderBy expects an array of fields or a callable.');
         }
 
         if (count($fields) === 1) {
@@ -941,9 +1543,9 @@ class LinqPHP
             $candCallable = null;
             $candDir = false;
 
-            if ($firstValue instanceof Closure || (is_callable($firstValue) && !is_string($firstValue))) {
+            if ($this->isCallableObjectOrArray($firstValue)) {
                 $candCallable = $firstValue;
-            } elseif (is_array($firstValue) && isset($firstValue[0]) && ($firstValue[0] instanceof Closure || (is_callable($firstValue[0]) && !is_string($firstValue[0])))) {
+            } elseif (is_array($firstValue) && isset($firstValue[0]) && $this->isCallableObjectOrArray($firstValue[0])) {
                 $candCallable = $firstValue[0];
                 $candDir = $firstValue[1] ?? false;
             }
@@ -959,10 +1561,10 @@ class LinqPHP
             $sort = SORT_ASC;
             $field = null;
 
-            if ($value instanceof Closure || (is_callable($value) && !is_string($value))) {
+            if ($this->isCallableObjectOrArray($value)) {
                 $callable = $value;
                 $sort = SORT_ASC;
-            } elseif (is_array($value) && isset($value[0]) && ($value[0] instanceof Closure || (is_callable($value[0]) && !is_string($value[0])))) {
+            } elseif (is_array($value) && isset($value[0]) && $this->isCallableObjectOrArray($value[0])) {
                 $callable = $value[0];
                 $direction = $value[1] ?? false;
                 if (is_bool($direction)) {
@@ -987,7 +1589,7 @@ class LinqPHP
             } else {
                 $column = array_column($this->data, (string)$field);
                 if ($column === []) {
-                    $column = $this->extractOrderByColumn($field);
+                    throw new InvalidArgumentException('This field does not exist for sorting.');
                 }
             }
 
@@ -1005,14 +1607,84 @@ class LinqPHP
     }
 
     /**
-     * Summary of toArray
-     */
-    /**
      * @return list<array<string, mixed>>
      */
     public function toArray(): array
     {
         return $this->data;
+    }
+
+    /**
+     * Permite iterar diretamente sobre a instância com `foreach ($linq as $item)`.
+     *
+     * @return Traversable<int, array<string, mixed>>
+     */
+    public function getIterator(): Traversable
+    {
+        return new ArrayIterator($this->data);
+    }
+
+    /**
+     * Permite serializar diretamente a instância com `json_encode($linq)`.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function jsonSerialize(): array
+    {
+        return $this->data;
+    }
+
+    /**
+     * Indexa os registros completos da coleção por uma coluna ou closure projetora de chave.
+     *
+     * @param string|(callable(array<string, mixed>): (int|string)) $keySelector Coluna escalar ou closure que retorna chave int|string.
+     * @return array<int|string, array<string, mixed>> Mapa indexado pela chave extraída.
+     * @throws InvalidArgumentException Quando a chave extraída for ausente ou não for int|string.
+     */
+    public function indexBy(string|callable $keySelector): array
+    {
+        $indexed = [];
+        $isCallable = $this->isCallableObjectOrArray($keySelector);
+
+        foreach ($this->data as $item) {
+            if ($isCallable) {
+                $key = $keySelector($item);
+            } else {
+                $col = (string)$keySelector;
+                if (!array_key_exists($col, $item)) {
+                    throw new InvalidArgumentException("Index key '{$col}' does not exist in item.");
+                }
+                $key = $item[$col];
+            }
+
+            if (!is_int($key) && !is_string($key)) {
+                throw new InvalidArgumentException('Index key must be an int or string.');
+            }
+
+            $indexed[$key] = $item;
+        }
+
+        return $indexed;
+    }
+
+    /**
+     * Divide a coleção em lotes (chunks) de tamanho fixo sem mutar a coleção atual.
+     *
+     * @param int $size Tamanho máximo de cada lote (mínimo 1).
+     * @return list<list<array<string, mixed>>> Lista de lotes.
+     * @throws InvalidArgumentException Quando $size for menor que 1.
+     */
+    public function chunk(int $size): array
+    {
+        if ($size < 1) {
+            throw new InvalidArgumentException('O tamanho do lote (chunk) deve ser maior ou igual a 1.');
+        }
+
+        if ($this->data === []) {
+            return [];
+        }
+
+        return array_chunk($this->data, $size);
     }
 
     /**
@@ -1040,15 +1712,15 @@ class LinqPHP
     /**
      * Converte o objeto atual em um objeto stdClass.
      *
-     * @return stdClass {elapsedTime: float, memoryUsed: string, count: int, data: array} O objeto convertido.
+     * @return stdClass {elapsedTime: string, memoryUsed: string, count: int, data: list<array<string, mixed>>} O objeto convertido.
      *
      * * Exemplo de saída:
      * ```php
      * $result = LinqPHP::from($data)->toObject();
-     * echo $result->elapsedTime; // Output: 0.0160
-     * echo $result->memoryUsed; // Output: 0.01MB
+     * echo $result->elapsedTime; // Output: 0.016000
+     * echo $result->memoryUsed; // Output: 12.50 KB
      * echo $result->count; // Output: 10_000
-     * echo $result->data; // Output: array<int, array<string, mixed>>
+     * echo $result->data; // Output: list<array<string, mixed>>
      * ```
      */
     public function toObject(): stdClass
@@ -1138,25 +1810,23 @@ class LinqPHP
      */
     public function last(?callable $predicate = null): mixed
     {
-        $found = false;
-        $lastItem = null;
+        $count = count($this->data);
+        if ($count === 0) {
+            throw new UnderflowException('A coleção está vazia.');
+        }
 
-        foreach ($this->data as $item) {
-            if ($predicate === null || $predicate($item)) {
-                $lastItem = $item;
-                $found = true;
+        if ($predicate === null) {
+            return $this->data[$count - 1];
+        }
+
+        for ($i = $count - 1; $i >= 0; $i--) {
+            $item = $this->data[$i];
+            if ($predicate($item)) {
+                return $item;
             }
         }
 
-        if (!$found) {
-            throw new UnderflowException(
-                $predicate === null
-                    ? 'A coleção está vazia.'
-                    : 'Nenhum elemento da coleção satisfaz o predicado.'
-            );
-        }
-
-        return $lastItem;
+        throw new UnderflowException('Nenhum elemento da coleção satisfaz o predicado.');
     }
 
     /**
@@ -1168,17 +1838,102 @@ class LinqPHP
      */
     public function lastOrDefault(?callable $predicate = null, mixed $default = null): mixed
     {
+        $count = count($this->data);
+        if ($count === 0) {
+            return $default;
+        }
+
+        if ($predicate === null) {
+            return $this->data[$count - 1];
+        }
+
+        for ($i = $count - 1; $i >= 0; $i--) {
+            $item = $this->data[$i];
+            if ($predicate($item)) {
+                return $item;
+            }
+        }
+
+        return $default;
+    }
+
+    /**
+     * Retorna o único elemento da coleção (ou que satisfaça o predicado), lançando exceção se houver 0 ou mais de 1.
+     *
+     * @param (callable(array<string, mixed>): bool)|null $predicate Função opcional para testar cada elemento.
+     * @return mixed O único item correspondente.
+     * @throws UnderflowException Quando a coleção está vazia ou nenhum item corresponde.
+     * @throws OverflowException Quando mais de um item corresponde.
+     */
+    public function single(?callable $predicate = null): mixed
+    {
         $found = false;
-        $lastItem = null;
+        $match = null;
+
+        if ($predicate === null) {
+            $count = count($this->data);
+            if ($count === 0) {
+                throw new UnderflowException('A coleção está vazia.');
+            }
+            if ($count > 1) {
+                throw new OverflowException('A coleção contém mais de um elemento.');
+            }
+            return $this->data[0];
+        }
 
         foreach ($this->data as $item) {
-            if ($predicate === null || $predicate($item)) {
-                $lastItem = $item;
+            if ($predicate($item)) {
+                if ($found) {
+                    throw new OverflowException('Mais de um elemento da coleção satisfaz o predicado.');
+                }
+                $match = $item;
                 $found = true;
             }
         }
 
-        return $found ? $lastItem : $default;
+        if (!$found) {
+            throw new UnderflowException('Nenhum elemento da coleção satisfaz o predicado.');
+        }
+
+        return $match;
+    }
+
+    /**
+     * Retorna o único elemento correspondente, ou um valor padrão se não houver correspondência.
+     * Lança OverflowException caso mais de um elemento corresponda.
+     *
+     * @param (callable(array<string, mixed>): bool)|null $predicate Função opcional para testar cada elemento.
+     * @param mixed $default Valor retornado quando nenhum item corresponder.
+     * @return mixed O único item correspondente ou $default.
+     * @throws OverflowException Quando mais de um item corresponde.
+     */
+    public function singleOrDefault(?callable $predicate = null, mixed $default = null): mixed
+    {
+        if ($predicate === null) {
+            $count = count($this->data);
+            if ($count === 0) {
+                return $default;
+            }
+            if ($count > 1) {
+                throw new OverflowException('A coleção contém mais de um elemento.');
+            }
+            return $this->data[0];
+        }
+
+        $found = false;
+        $match = null;
+
+        foreach ($this->data as $item) {
+            if ($predicate($item)) {
+                if ($found) {
+                    throw new OverflowException('Mais de um elemento da coleção satisfaz o predicado.');
+                }
+                $match = $item;
+                $found = true;
+            }
+        }
+
+        return $found ? $match : $default;
     }
 
     /**
@@ -1266,10 +2021,10 @@ class LinqPHP
         }
 
         $total = 0;
-        $isCallable = is_callable($field);
+        $isCallable = $this->isCallableObjectOrArray($field);
 
         foreach ($this->data as $item) {
-            $val = $isCallable ? $field($item) : ($item[$field] ?? 0);
+            $val = $isCallable ? $field($item) : ($item[(string)$field] ?? 0);
             $total += is_numeric($val) ? $val : 0;
         }
 
@@ -1314,12 +2069,12 @@ class LinqPHP
             return null;
         }
 
-        $isCallable = is_callable($field);
+        $isCallable = $this->isCallableObjectOrArray($field);
         $min = null;
         $first = true;
 
         foreach ($this->data as $item) {
-            $val = $isCallable ? $field($item) : ($item[$field] ?? null);
+            $val = $isCallable ? $field($item) : ($item[(string)$field] ?? null);
             if ($first) {
                 $min = $val;
                 $first = false;
@@ -1348,12 +2103,12 @@ class LinqPHP
             return null;
         }
 
-        $isCallable = is_callable($field);
+        $isCallable = $this->isCallableObjectOrArray($field);
         $max = null;
         $first = true;
 
         foreach ($this->data as $item) {
-            $val = $isCallable ? $field($item) : ($item[$field] ?? null);
+            $val = $isCallable ? $field($item) : ($item[(string)$field] ?? null);
             if ($first) {
                 $max = $val;
                 $first = false;
@@ -1412,18 +2167,113 @@ class LinqPHP
     }
 
     /**
+     * Verifica se o valor é um callable explícito (Closure, objeto invocável ou array callable),
+     * excluindo strings para evitar execução acidental de funções globais PHP em nomes de coluna.
+     *
+     * @phpstan-assert-if-true callable $value
+     */
+    private function isCallableObjectOrArray(mixed $value): bool
+    {
+        return $value instanceof Closure || (!is_string($value) && is_callable($value));
+    }
+
+    /**
+     * Codifica um valor escalar/nulo para chave de hashmap sem colisão entre null, '' e false.
+     */
+    private function encodeHashKey(mixed $value): int|string
+    {
+        if (is_int($value) || is_string($value)) {
+            return $value;
+        }
+
+        if ($value === null) {
+            return "\0N";
+        }
+
+        if ($value === false) {
+            return "\0F";
+        }
+
+        if ($value === true) {
+            return "\0T";
+        }
+
+        if (is_float($value)) {
+            return (string)$value;
+        }
+
+        return serialize($value);
+    }
+
+    /**
+     * Resolve a chave de identidade de um item para operações de conjunto (except/intersect).
+     *
+     * @param array<string, mixed> $item
+     */
+    private function resolveItemSetKey(array $item, string|callable|null $keySelector): int|string
+    {
+        if (is_string($keySelector)) {
+            return $this->encodeHashKey($item[$keySelector] ?? null);
+        }
+
+        if ($this->isCallableObjectOrArray($keySelector)) {
+            return $this->encodeHashKey($keySelector($item));
+        }
+
+        return serialize($item);
+    }
+
+    /**
      * @param array<string, mixed> $item
      * @param list<string> $fields
      */
     private function buildCompositeKey(array $item, array $fields): string
     {
         if (count($fields) === 1) {
-            return (string)($item[$fields[0]] ?? '');
+            return (string)$this->encodeHashKey($item[$fields[0]] ?? null);
         }
 
         $keyParts = [];
         foreach ($fields as $field) {
-            $keyParts[] = (string)($item[$field] ?? null);
+            $val = $item[$field] ?? null;
+            if (is_string($val)) {
+                $keyParts[] = $val;
+            } elseif (is_int($val) || is_float($val)) {
+                $keyParts[] = (string)$val;
+            } elseif ($val === null) {
+                $keyParts[] = "\1N";
+            } elseif ($val === false) {
+                $keyParts[] = "\1F";
+            } else {
+                $keyParts[] = $val === true ? "\1T" : serialize($val);
+            }
+        }
+        return implode("\0", $keyParts);
+    }
+
+    /**
+     * Constrói chave composta para JOIN, retornando null caso qualquer campo da chave seja null (NULL != NULL).
+     *
+     * @param array<string, mixed> $item
+     * @param list<string> $fields
+     */
+    private function buildJoinCompositeKey(array $item, array $fields): ?string
+    {
+        $keyParts = [];
+        foreach ($fields as $field) {
+            $val = $item[$field] ?? null;
+            if ($val === null) {
+                return null;
+            }
+            if (is_string($val)) {
+                $keyParts[] = $val;
+            } elseif (is_int($val) || is_float($val)) {
+                $keyParts[] = (string)$val;
+            } elseif ($val === false) {
+                $keyParts[] = "\1F";
+            } else {
+                $keyParts[] = $val === true ? "\1T" : serialize($val);
+            }
         }
         return implode("\0", $keyParts);
     }
@@ -1452,6 +2302,13 @@ class LinqPHP
     {
         if (is_callable($conditions) || !is_array($conditions)) {
             $conditions = [$conditions];
+        } elseif ($conditions !== [] && !array_is_list($conditions)) {
+            // Mapa associativo ergonômico: ['status' => 'concluido', 'vip' => true]
+            $mapped = [];
+            foreach ($conditions as $field => $val) {
+                $mapped[] = [(string)$field, '=', $val];
+            }
+            $conditions = $mapped;
         } else {
             $first = reset($conditions);
             if (!is_array($first) && !is_callable($first)) {
@@ -1461,43 +2318,81 @@ class LinqPHP
 
         $normalizedConditions = [];
         foreach ($conditions as $cond) {
-            if (is_array($cond) && count($cond) === 3) {
-                $val = $cond[2];
-                $operator = strtolower((string)$cond[1]);
+            if ($this->isCallableObjectOrArray($cond)) {
+                $normalizedConditions[] = $cond;
+                continue;
+            }
 
-                if (!$caseSensitive) {
-                    if (is_string($val)) {
-                        $val = $this->toLower($val);
-                    } elseif (is_array($val)) {
-                        $val = array_map(fn($v) => is_string($v) ? $this->toLower($v) : $v, $val);
-                    }
+            if (!is_array($cond)) {
+                throw new InvalidArgumentException('Invalid where condition format.');
+            }
+
+            $condCount = count($cond);
+            if ($condCount === 2 && array_is_list($cond) && is_string($cond[0])) {
+                $secondLower = is_string($cond[1]) ? strtolower(trim($cond[1])) : null;
+                if ($secondLower === 'is null' || $secondLower === 'is not null') {
+                    $cond = [$cond[0], $secondLower, null];
+                    $condCount = 3;
+                } else {
+                    $cond = [$cond[0], '=', $cond[1]];
+                    $condCount = 3;
                 }
+            }
 
-                if (($operator === 'in' || $operator === 'not in') && is_array($val)) {
-                    $canFlip = true;
-                    foreach ($val as $v) {
-                        if (!is_string($v) && !is_int($v)) {
-                            $canFlip = false;
-                            break;
+            if ($condCount !== 3 || !array_is_list($cond) || !is_string($cond[0])) {
+                throw new InvalidArgumentException('Invalid where condition tuple. Expected [field, operator, value] or [field, value].');
+            }
+
+            $val = $cond[2];
+            $operator = strtolower(trim((string)$cond[1]));
+
+            if ($operator === 'between' || $operator === 'not between') {
+                if (!is_array($val) || count($val) !== 2 || !array_key_exists(0, $val) || !array_key_exists(1, $val)) {
+                    throw new InvalidArgumentException("Operator '{$operator}' requires an array with exactly two bounds [min, max].");
+                }
+            }
+
+            $shouldLower = !$caseSensitive && $operator !== '===' && $operator !== '!==';
+            $needsLower = false;
+            if ($shouldLower) {
+                if (is_string($val)) {
+                    $val = $this->toLower($val);
+                    $needsLower = true;
+                } elseif (is_array($val)) {
+                    $hasStringInArray = false;
+                    foreach ($val as $k => $v) {
+                        if (is_string($v)) {
+                            $val[$k] = $this->toLower($v);
+                            $hasStringInArray = true;
                         }
                     }
+                    $needsLower = $hasStringInArray;
+                }
+            }
 
-                    if ($canFlip) {
-                        $val = [
-                            'raw' => $val,
-                            'map' => array_flip($val),
-                        ];
+            if (($operator === 'in' || $operator === 'not in') && is_array($val)) {
+                $canFlip = true;
+                foreach ($val as $v) {
+                    if (!is_string($v) && !is_int($v)) {
+                        $canFlip = false;
+                        break;
                     }
                 }
 
-                $normalizedConditions[] = [
-                    $cond[0],
-                    $operator,
-                    $val,
-                ];
-            } else {
-                $normalizedConditions[] = $cond;
+                if ($canFlip) {
+                    $val = [
+                        'raw' => $val,
+                        'map' => array_flip($val),
+                    ];
+                }
             }
+
+            $normalizedConditions[] = [
+                $cond[0],
+                $operator,
+                $val,
+                $needsLower,
+            ];
         }
 
         return $normalizedConditions;
@@ -1506,11 +2401,12 @@ class LinqPHP
     /**
      * @param array<string, mixed> $item
      * @param list<mixed> $normalizedConditions
+     * @param array<string, string> $lowerCache
      */
-    private function matchesConditions(array $item, array $normalizedConditions, bool $caseSensitive = false): bool
+    private function matchesConditions(array $item, array $normalizedConditions, array &$lowerCache): bool
     {
         foreach ($normalizedConditions as $condition) {
-            if (is_callable($condition)) {
+            if (is_callable($condition) && !is_array($condition)) {
                 if (!$condition($item)) {
                     return false;
                 }
@@ -1521,10 +2417,18 @@ class LinqPHP
                 $key = $condition[0];
                 $operator = $condition[1];
                 $value = $condition[2];
+                $needsLower = (bool)($condition[3] ?? false);
 
                 $itemValue = $item[$key] ?? null;
-                if (!$caseSensitive && is_string($itemValue)) {
-                    $itemValue = $this->toLower($itemValue);
+                if ($needsLower && is_string($itemValue)) {
+                    if (isset($lowerCache[$itemValue])) {
+                        $itemValue = $lowerCache[$itemValue];
+                    } else {
+                        if (count($lowerCache) > 2048) {
+                            $lowerCache = [];
+                        }
+                        $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
+                    }
                 }
 
                 if (!$this->evaluateOperatorMatch($itemValue, $operator, $value)) {
@@ -1538,7 +2442,9 @@ class LinqPHP
 
     private function toLower(string $str): string
     {
-        return function_exists('mb_strtolower') ? mb_strtolower($str, 'UTF-8') : strtolower($str);
+        self::$hasMbString ??= function_exists('mb_strtolower');
+
+        return self::$hasMbString ? mb_strtolower($str, 'UTF-8') : strtolower($str);
     }
 
     private function evaluateOperatorMatch(mixed $itemValue, string $operator, mixed $value): bool
@@ -1560,6 +2466,8 @@ class LinqPHP
                 && $itemValue <= $value[1],
             'not between' => is_array($value) && count($value) === 2
                 && ($itemValue === null || $itemValue < $value[0] || $itemValue > $value[1]),
+            'is null' => $itemValue === null,
+            'is not null' => $itemValue !== null,
             'startswith' => is_string($itemValue) && is_string($value) && str_starts_with($itemValue, $value),
             'endswith' => is_string($itemValue) && is_string($value) && str_ends_with($itemValue, $value),
             'contains' => is_string($itemValue) && is_string($value) && str_contains($itemValue, $value),
@@ -1589,82 +2497,217 @@ class LinqPHP
     }
 
     /**
-     * @param array<array-key, array<string, mixed>> $groupedResult
-     * @param list<string> $groupingFields
-     * @param array<string, mixed> $item
+     * Projeta cada item da coleção usando uma closure/callable.
      */
-    private function groupByDefaultAggregations(
-        array &$groupedResult,
-        string $groupKey,
-        array $groupingFields,
-        array $item
-    ): void {
-        foreach ($item as $key => $value) {
-            if (!in_array($key, $groupingFields, true)) {
-                if (is_numeric($value)) {
-                    // Aplica a soma para as chaves que podem ser somadas
-                    $groupedResult[$groupKey][$key] = isset($groupedResult[$groupKey][$key])
-                      ? $groupedResult[$groupKey][$key] + (float)$value
-                      : (float)$value;
-                } else {
-                    // Aplica o maior valor para chaves que não podem ser somadas
-                    $groupedResult[$groupKey][$key] = isset($groupedResult[$groupKey][$key])
-                      ? max($groupedResult[$groupKey][$key], $value)
-                      : $value;
-                }
+    private function projectWithCallable(callable $projector): self
+    {
+        $resultItems = [];
+        foreach ($this->data as $item) {
+            $projected = $projector($item);
+            if (!is_array($projected)) {
+                throw new InvalidArgumentException('Select projection callable must return an array.');
             }
+            $resultItems[] = $projected;
         }
+        $this->data = $resultItems;
+        return $this;
     }
 
     /**
-     * @param array<array-key, array<string, mixed>> $groupedResult
-     * @param array<int, array{op: string, field: string, fieldName: string}> $compiledAggregations
-     * @param array<string, mixed> $item
-     * @param array<array-key, array<string, array{0: float, 1: int}>> $avgAccumulators
+     * Executa o agrupamento padrão (sem agregações customizadas) sem chamadas de método por linha.
+     *
+     * @param list<string> $groupingFields
+     * @return list<array<string, mixed>>
      */
-    private function groupByCustomAggregations(
-        array &$groupedResult,
-        string $groupKey,
-        array $compiledAggregations,
-        array $item,
-        array &$avgAccumulators
-    ): void {
-        foreach ($compiledAggregations as $agg) {
-            $field = $agg['field'];
-            $fieldName = $agg['fieldName'];
-            $val = $item[$field] ?? null;
+    private function accumulateDefaultGroups(array $groupingFields): array
+    {
+        $groupedResult = [];
+        $groupingMap = array_flip($groupingFields);
+        $fieldCount = count($groupingFields);
 
-            switch ($agg['op']) {
-                case 'sum':
-                    $groupedResult[$groupKey][$fieldName] = isset($groupedResult[$groupKey][$fieldName])
-                      ? $groupedResult[$groupKey][$fieldName] + (float)$val
-                      : (float)$val;
-                    break;
-                case 'max':
-                    $groupedResult[$groupKey][$fieldName] = isset($groupedResult[$groupKey][$fieldName])
-                      ? max($groupedResult[$groupKey][$fieldName], $val)
-                      : $val;
-                    break;
-                case 'min':
-                    $groupedResult[$groupKey][$fieldName] = isset($groupedResult[$groupKey][$fieldName])
-                      ? min($groupedResult[$groupKey][$fieldName], $val ?? $groupedResult[$groupKey][$fieldName])
-                      : $val;
-                    break;
-                case 'count':
-                    $groupedResult[$groupKey][$fieldName] = isset($groupedResult[$groupKey][$fieldName])
-                      ? $groupedResult[$groupKey][$fieldName] + 1
-                      : 1;
-                    break;
-                case 'avg':
-                    if (!isset($avgAccumulators[$groupKey][$fieldName])) {
-                        $avgAccumulators[$groupKey][$fieldName] = [(float)$val, 1];
+        if ($fieldCount === 0) {
+            $groupRow = [];
+            foreach ($this->data as $item) {
+                foreach ($item as $key => $value) {
+                    if (is_numeric($value)) {
+                        $groupRow[$key] = isset($groupRow[$key]) ? $groupRow[$key] + (float)$value : (float)$value;
                     } else {
-                        $avgAccumulators[$groupKey][$fieldName][0] += (float)$val;
-                        $avgAccumulators[$groupKey][$fieldName][1]++;
+                        $groupRow[$key] = isset($groupRow[$key]) ? max($groupRow[$key], $value) : $value;
                     }
-                    break;
+                }
+            }
+            return [$groupRow];
+        }
+
+        if ($fieldCount === 1) {
+            $singleField = $groupingFields[0];
+            foreach ($this->data as $item) {
+                $val = $item[$singleField] ?? null;
+                $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
+
+                if (!isset($groupedResult[$gk])) {
+                    $groupedResult[$gk] = [$singleField => $val];
+                }
+                $groupRow = &$groupedResult[$gk];
+
+                foreach ($item as $key => $value) {
+                    if (!isset($groupingMap[$key])) {
+                        if (is_numeric($value)) {
+                            $groupRow[$key] = isset($groupRow[$key]) ? $groupRow[$key] + (float)$value : (float)$value;
+                        } else {
+                            $groupRow[$key] = isset($groupRow[$key]) ? max($groupRow[$key], $value) : $value;
+                        }
+                    }
+                }
+            }
+            unset($groupRow);
+            return array_values($groupedResult);
+        }
+
+        foreach ($this->data as $item) {
+            $groupHeader = [];
+            foreach ($groupingFields as $field) {
+                $groupHeader[$field] = $item[$field] ?? null;
+            }
+            $gk = $this->buildCompositeKey($item, $groupingFields);
+
+            if (!isset($groupedResult[$gk])) {
+                $groupedResult[$gk] = $groupHeader;
+            }
+            $groupRow = &$groupedResult[$gk];
+
+            foreach ($item as $key => $value) {
+                if (!isset($groupingMap[$key])) {
+                    if (is_numeric($value)) {
+                        $groupRow[$key] = isset($groupRow[$key]) ? $groupRow[$key] + (float)$value : (float)$value;
+                    } else {
+                        $groupRow[$key] = isset($groupRow[$key]) ? max($groupRow[$key], $value) : $value;
+                    }
+                }
             }
         }
+        unset($groupRow);
+
+        return array_values($groupedResult);
+    }
+
+    /**
+     * Executa o agrupamento com agregações customizadas compiladas sem chamadas de método por linha.
+     *
+     * @param list<string> $groupingFields
+     * @param list<array{0: int, 1: string, 2: string}> $compiledAggregations
+     * @param array<string, mixed> $aggInitTemplate
+     * @return list<array<string, mixed>>
+     */
+    private function accumulateCustomGroups(
+        array $groupingFields,
+        array $compiledAggregations,
+        array $aggInitTemplate,
+        bool $hasAvg
+    ): array {
+        /** @var array<array-key, array<string, mixed>> $groupedResult */
+        $groupedResult = [];
+        /** @var array<array-key, array<string, array{0: float, 1: int}>> $avgAccumulators */
+        $avgAccumulators = [];
+        $fieldCount = count($groupingFields);
+
+        if ($fieldCount === 0) {
+            $gk = '0';
+            $groupedResult[$gk] = $aggInitTemplate;
+            $groupRow = &$groupedResult[$gk];
+
+            foreach ($this->data as $item) {
+                foreach ($compiledAggregations as [$opCode, $field, $fieldName]) {
+                    if ($opCode === 0) {
+                        $groupRow[$fieldName] += (float)($item[$field] ?? 0);
+                    } elseif ($opCode === 1) {
+                        $groupRow[$fieldName]++;
+                    } elseif ($opCode === 2) {
+                        $v = $item[$field] ?? null;
+                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? max($groupRow[$fieldName], $v) : $v;
+                    } elseif ($opCode === 3) {
+                        $v = $item[$field] ?? null;
+                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? min($groupRow[$fieldName], $v ?? $groupRow[$fieldName]) : $v;
+                    } elseif (!isset($avgAccumulators[$gk][$fieldName])) {
+                        $avgAccumulators[$gk][$fieldName] = [(float)($item[$field] ?? 0), 1];
+                    } else {
+                        $avgAccumulators[$gk][$fieldName][0] += (float)($item[$field] ?? 0);
+                        $avgAccumulators[$gk][$fieldName][1]++;
+                    }
+                }
+            }
+            unset($groupRow);
+        } elseif ($fieldCount === 1) {
+            $singleField = $groupingFields[0];
+            foreach ($this->data as $item) {
+                $val = $item[$singleField] ?? null;
+                $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
+
+                if (!isset($groupedResult[$gk])) {
+                    $groupedResult[$gk] = array_replace([$singleField => $val], $aggInitTemplate);
+                }
+                $groupRow = &$groupedResult[$gk];
+
+                foreach ($compiledAggregations as [$opCode, $field, $fieldName]) {
+                    if ($opCode === 0) {
+                        $groupRow[$fieldName] += (float)($item[$field] ?? 0);
+                    } elseif ($opCode === 1) {
+                        $groupRow[$fieldName]++;
+                    } elseif ($opCode === 2) {
+                        $v = $item[$field] ?? null;
+                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? max($groupRow[$fieldName], $v) : $v;
+                    } elseif ($opCode === 3) {
+                        $v = $item[$field] ?? null;
+                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? min($groupRow[$fieldName], $v ?? $groupRow[$fieldName]) : $v;
+                    } elseif (!isset($avgAccumulators[$gk][$fieldName])) {
+                        $avgAccumulators[$gk][$fieldName] = [(float)($item[$field] ?? 0), 1];
+                    } else {
+                        $avgAccumulators[$gk][$fieldName][0] += (float)($item[$field] ?? 0);
+                        $avgAccumulators[$gk][$fieldName][1]++;
+                    }
+                }
+            }
+            unset($groupRow);
+        } else {
+            foreach ($this->data as $item) {
+                $groupHeader = [];
+                foreach ($groupingFields as $field) {
+                    $groupHeader[$field] = $item[$field] ?? null;
+                }
+                $gk = $this->buildCompositeKey($item, $groupingFields);
+
+                if (!isset($groupedResult[$gk])) {
+                    $groupedResult[$gk] = array_replace($groupHeader, $aggInitTemplate);
+                }
+                $groupRow = &$groupedResult[$gk];
+
+                foreach ($compiledAggregations as [$opCode, $field, $fieldName]) {
+                    if ($opCode === 0) {
+                        $groupRow[$fieldName] += (float)($item[$field] ?? 0);
+                    } elseif ($opCode === 1) {
+                        $groupRow[$fieldName]++;
+                    } elseif ($opCode === 2) {
+                        $v = $item[$field] ?? null;
+                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? max($groupRow[$fieldName], $v) : $v;
+                    } elseif ($opCode === 3) {
+                        $v = $item[$field] ?? null;
+                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? min($groupRow[$fieldName], $v ?? $groupRow[$fieldName]) : $v;
+                    } elseif (!isset($avgAccumulators[$gk][$fieldName])) {
+                        $avgAccumulators[$gk][$fieldName] = [(float)($item[$field] ?? 0), 1];
+                    } else {
+                        $avgAccumulators[$gk][$fieldName][0] += (float)($item[$field] ?? 0);
+                        $avgAccumulators[$gk][$fieldName][1]++;
+                    }
+                }
+            }
+            unset($groupRow);
+        }
+
+        if ($hasAvg) {
+            $this->resolveGroupAverages($groupedResult, $avgAccumulators);
+        }
+
+        return array_values($groupedResult);
     }
 
     /**
@@ -1709,7 +2752,7 @@ class LinqPHP
      */
     private function extractOrderByColumn(mixed $fieldOrCallable): array
     {
-        if (is_callable($fieldOrCallable)) {
+        if ($this->isCallableObjectOrArray($fieldOrCallable)) {
             if ($this->getCallableParamCount($fieldOrCallable) === 2) {
                 throw new InvalidArgumentException(
                     'Comparator callables with two parameters cannot be combined with multiple fields in orderBy.'
@@ -1727,10 +2770,11 @@ class LinqPHP
     private function statisticUsage(): array
     {
         $endTime = microtime(true);
+        $memoryBytes = max(0, memory_get_peak_usage(false) - $this->startMemory);
 
         return [
             'elapsedTime' => number_format($endTime - $this->startTime, 6),
-            'memoryUsed' => sprintf('%5.2f MB', (memory_get_peak_usage(true) - $this->startMemory) / 1024 / 1024),
+            'memoryUsed' => sprintf('%5.2f MB', $memoryBytes / 1024 / 1024),
         ];
     }
 }

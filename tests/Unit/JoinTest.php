@@ -401,6 +401,34 @@ class JoinTest extends TestCase
         $this->assertNull($result[1]['cust_name']);
     }
 
+    public function testJoinDoesNotMatchNullKeysWithNullOrEmptyString(): void
+    {
+        $left = [
+            ['id' => 1, 'coupon_id' => null],
+            ['id' => 2, 'coupon_id' => ''],
+            ['id' => 3, 'coupon_id' => 10],
+        ];
+
+        $right = [
+            ['cid' => null, 'label' => 'NullCoupon'],
+            ['cid' => '', 'label' => 'EmptyCoupon'],
+            ['cid' => 10, 'label' => 'ValidCoupon'],
+        ];
+
+        $inner = LinqPHP::from($left)->innerJoin($right, ['coupon_id' => 'cid'])->toArray();
+        $this->assertCount(2, $inner);
+        $this->assertSame([2, 3], array_column($inner, 'id'));
+
+        $leftResult = LinqPHP::from($left)->leftJoin($right, ['coupon_id' => 'cid'])->toArray();
+        $this->assertCount(3, $leftResult);
+        $this->assertNull($leftResult[0]['label']);
+        $this->assertSame('EmptyCoupon', $leftResult[1]['label']);
+        $this->assertSame('ValidCoupon', $leftResult[2]['label']);
+
+        $full = LinqPHP::from($left)->fullJoin($right, ['coupon_id' => 'cid'])->toArray();
+        $this->assertCount(4, $full);
+    }
+
     private function generateLeftData(int $size): array
     {
         $data = [];

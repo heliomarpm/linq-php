@@ -205,4 +205,59 @@ class GroupByTest extends TestCase
 
         $this->assertCount(3, $result);
     }
+
+    public function testGroupBySupportsAggregationAliases(): void
+    {
+        $data = [
+            ['categoria' => 'A', 'qtd' => 2, 'preco' => 10.0],
+            ['categoria' => 'A', 'qtd' => 3, 'preco' => 20.0],
+            ['categoria' => 'B', 'qtd' => 5, 'preco' => 30.0],
+        ];
+
+        $result = LinqPHP::from($data)
+            ->groupBy(['categoria'], [
+                'sum' => ['qtd' => 'total_qtd'],
+                'avg' => ['preco' => 'preco_medio'],
+                'count' => ['categoria' => 'total_itens'],
+            ])
+            ->toArray();
+
+        $this->assertCount(2, $result);
+        $this->assertSame(5.0, $result[0]['total_qtd']);
+        $this->assertSame(15.0, $result[0]['preco_medio']);
+        $this->assertSame(2, $result[0]['total_itens']);
+        $this->assertSame(5.0, $result[1]['total_qtd']);
+        $this->assertSame(30.0, $result[1]['preco_medio']);
+        $this->assertSame(1, $result[1]['total_itens']);
+    }
+
+    public function testGroupByThrowsOnUnsupportedAggregationOperation(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unsupported aggregation operation: median');
+
+        LinqPHP::from([['g' => 'A', 'v' => 1]])->groupBy(['g'], ['median' => ['v']]);
+    }
+
+    public function testGroupByDistinguishesNullEmptyStringAndFalseKeys(): void
+    {
+        $data = [
+            ['tag' => null, 'v' => 1],
+            ['tag' => '', 'v' => 2],
+            ['tag' => false, 'v' => 4],
+            ['tag' => null, 'v' => 8],
+        ];
+
+        $result = LinqPHP::from($data)
+            ->groupBy(['tag'], ['sum' => ['v']])
+            ->toArray();
+
+        $this->assertCount(3, $result);
+        $this->assertNull($result[0]['tag']);
+        $this->assertSame(9.0, $result[0]['v']);
+        $this->assertSame('', $result[1]['tag']);
+        $this->assertSame(2.0, $result[1]['v']);
+        $this->assertFalse($result[2]['tag']);
+        $this->assertSame(4.0, $result[2]['v']);
+    }
 }
