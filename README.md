@@ -26,6 +26,14 @@ Permite filtrar, agrupar, ordenar e unir arrays multidimensionais de forma fluid
 > 🚀 **[Experimente o Laboratório Interativo Online](https://linq-php.vercel.app/)**  
 > Teste cenários reais de consultas, relacionamentos e transformações em tempo real.
 
+## Quando usar LinqPHP ou PHP nativo
+
+O LinqPHP trabalha com coleções já carregadas em memória. Ele é útil quando você quer organizar sequências de filtros, junções, ordenações, agrupamentos e projeções em um pipeline fluente, tornando transformações compostas mais fáceis de ler e manter.
+
+Prefira PHP nativo quando a transformação for pequena e uma função como `array_filter()`, `array_map()` ou um `foreach` deixar a intenção mais direta. Em trechos sensíveis a desempenho, compare alternativas com dados representativos e meça na aplicação real: o resultado varia conforme o volume, o formato dos dados e as operações. O benchmark da demo é uma referência para os cenários apresentados, não uma garantia de desempenho em produção.
+
+Se os dados ainda estão no banco, mantenha no SQL os filtros e operações que fazem sentido executar lá, em vez de carregar tudo para processar em memória. O LinqPHP complementa esse fluxo quando você precisa continuar, em PHP, a transformação de uma ou mais coleções do PHP.
+
 ### Benchmark
 
 <img src="./bench-v2.0.0.png" alt="Benchmark" width="100%" />
