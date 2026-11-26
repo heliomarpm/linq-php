@@ -102,6 +102,14 @@ $cenarios = [
         'tag'    => 'JOIN & ALIASES',
         'cor'    => 'primary',
         'desc'   => 'Une Vendas, Produtos e Clientes VIPs, demonstrando a nova feature de renomeação de colunas com aliases amigáveis e formato híbrido.',
+        'guia'   => [
+            'faz' => 'Um join combina registros de coleções diferentes usando chaves relacionadas. Este cenário encadeia dois inner joins: só mantém vendas que encontram um produto e um cliente.',
+            'quando' => [
+                'Monte um relatório que precisa de dados espalhados por coleções relacionadas.',
+                'Use inner join quando registros sem correspondência devem ficar de fora; aliases deixam os nomes das colunas mais adequados ao relatório.',
+            ],
+            'resultado' => 'Vendas concluídas de clientes VIP, ordenadas pelo código, com dados do cliente e produto em colunas selecionadas e renomeadas.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->where(['status', '=', 'concluido'])
@@ -126,6 +134,14 @@ $cenarios = [
         'tag'    => 'GROUP BY',
         'cor'    => 'success',
         'desc'   => 'Agrupa produtos vendidos por categoria e extrai: Soma(qtd), Contagem(vendas), Max(preco), Min(preco) e Avg(preco).',
+        'guia'   => [
+            'faz' => 'GroupBy reúne registros com o mesmo valor em uma ou mais chaves e calcula métricas para cada grupo.',
+            'quando' => [
+                'Resuma dados por categoria, cliente, status ou outro campo.',
+                'Calcule várias métricas — como soma, contagem, mínimo, máximo e média — em um único agrupamento.',
+            ],
+            'resultado' => 'Uma linha por categoria de produto com itens vendidos, quantidade de vendas e valores mínimo, máximo e médio dos produtos.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->join(\$produtos, JoinType::INNER, ['produto_id' => 'id_produto'])
@@ -145,6 +161,14 @@ $cenarios = [
         'tag'    => 'AGGREGATE',
         'cor'    => 'info',
         'desc'   => 'Calcula KPIs consolidados em uma única linha usando groupBy([], ...), somando itens vendidos e totalizando pedidos concluídos.',
+        'guia'   => [
+            'faz' => 'Executa agregações sobre toda a coleção filtrada, sem separá-la em grupos.',
+            'quando' => [
+                'Exiba indicadores gerais, como total de pedidos ou itens.',
+                'Use quando precisa de um resumo único em vez de uma linha por categoria ou cliente.',
+            ],
+            'resultado' => 'Uma única linha com a quantidade total de itens e o número de vendas concluídas.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->where(['status', '=', 'concluido'])
@@ -161,6 +185,14 @@ $cenarios = [
         'tag'    => 'SORT & TAKE',
         'cor'    => 'danger',
         'desc'   => 'Cruza vendas concluídas com produtos, ordena decrescente por quantidade usando descending: true e fatia os 4 maiores pedidos com take(4).',
+        'guia'   => [
+            'faz' => 'Ordena registros por uma chave e limita a coleção aos primeiros N resultados.',
+            'quando' => [
+                'Crie rankings como os produtos mais vendidos ou maiores pedidos.',
+                'Use take() depois da ordenação para retornar apenas os primeiros resultados.',
+            ],
+            'resultado' => 'As quatro vendas concluídas com maior quantidade, acompanhadas dos dados do produto.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->innerJoin(\$produtos, ['produto_id' => 'id_produto'])
@@ -172,11 +204,41 @@ $cenarios = [
         PHP_WRAP,
     ],
 
+    'page_desc' => [
+        'titulo' => 'Resultado Paginado',
+        'tag' => 'PAGE',
+        'cor' => 'primary',
+        'desc' => 'Ordena o catálogo do maior para o menor preço com orderByDescending() e extrai diretamente a página 2 (3 itens por página) via page(2, 3).',
+        'guia' => [
+            'faz' => 'Page() retorna uma página numerada a partir de 1, usando o tamanho de página indicado.',
+            'quando' => [
+                'Apresente coleções em páginas sem calcular manualmente o deslocamento.',
+                'Combine a paginação com uma ordenação para que os itens apareçam em sequência previsível.',
+            ],
+            'resultado' => 'A segunda página do catálogo ordenado do mais caro ao mais barato, com até três produtos.',
+        ],
+        'codigo' => <<<PHP_WRAP
+        \$linq = LinqPHP::from(\$produtos)
+            ->orderByDescending('preco')
+            ->page(2, 3)
+            ->select(['id_produto', 'nome_produto', 'categoria', 'preco', 'estoque'])
+            ->toObject();
+        PHP_WRAP,
+    ],
+
     'paginacao' => [
-        'titulo' => 'Paginação (Skip + Take)',
-        'tag'    => 'PAGINATION',
+        'titulo' => 'Paginação com skip() + take()',
+        'tag'    => 'SKIP + TAKE',
         'cor'    => 'primary',
         'desc'   => 'Ordena as vendas pelo identificador e retorna a segunda página, ignorando os cinco primeiros registros e limitando o resultado a cinco itens.',
+        'guia'   => [
+            'faz' => 'Skip() ignora os primeiros registros e take() limita quantos registros vêm em seguida.',
+            'quando' => [
+                'Divida uma coleção em páginas ou blocos de tamanho fixo.',
+                'Ordene por uma chave estável antes de paginar para manter a sequência previsível.',
+            ],
+            'resultado' => 'A segunda página de vendas: cinco registros após os cinco primeiros, ordenados pelo identificador.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->orderByKey('id_venda')
@@ -191,6 +253,14 @@ $cenarios = [
         'tag'    => 'ORDER BY',
         'cor'    => 'primary',
         'desc'   => 'Demonstra ordenação com direções independentes por campo, aceitando tanto booleanos (false = ASC, true = DESC) quanto strings.',
+        'guia'   => [
+            'faz' => 'OrderBy() ordena a coleção por mais de um campo, cada um com sua própria direção.',
+            'quando' => [
+                'Ordene primeiro por uma categoria e depois por preço, data ou outro critério.',
+                'Defina critérios secundários para organizar registros que compartilham o primeiro valor.',
+            ],
+            'resultado' => 'O catálogo completo ordenado por categoria crescente e, dentro de cada categoria, por preço decrescente.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$produtos)
             ->orderBy(['categoria' => false, 'preco' => true])
@@ -204,6 +274,14 @@ $cenarios = [
         'tag'    => 'CLOSURE SORT',
         'cor'    => 'indigo',
         'desc'   => 'Ordena produtos usando uma closure calculada (preco * estoque) de forma decrescente com orderByKey, sem modificar a estrutura física dos dados.',
+        'guia'   => [
+            'faz' => 'Uma closure calcula a chave de ordenação a partir dos dados de cada registro, sem exigir que ela exista como campo.',
+            'quando' => [
+                'Ordene por um valor derivado, como preço vezes quantidade em estoque.',
+                'Use quando a regra de ordenação depende de cálculo ou lógica que não cabe em uma única coluna.',
+            ],
+            'resultado' => 'Os produtos em ordem decrescente pelo valor estimado do estoque (preço × unidades), sem adicionar essa coluna aos registros.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$produtos)
             ->orderByKey(fn(\$p) => \$p['preco'] * \$p['estoque'], descending: true)
@@ -219,6 +297,14 @@ $cenarios = [
         'tag'    => 'FULL JOIN',
         'cor'    => 'warning',
         'desc'   => 'Mostra TUDO entre Vendas e Catálogo. Revela o "Produto 999" (órfão vendido sem cadastro) e produtos no catálogo sem nenhuma saída (ex: Resina 8K).',
+        'guia'   => [
+            'faz' => 'Full join preserva todos os registros dos dois lados: correspondências são combinadas e registros sem par recebem campos null.',
+            'quando' => [
+                'Reconcilie duas coleções sem perder itens que existem só em uma delas.',
+                'Investigue referências órfãs ou itens de catálogo sem movimentação.',
+            ],
+            'resultado' => 'Vendas com e sem produto correspondente, além de produtos sem vendas, incluindo a venda do produto 999 e a Resina 8K.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->join(\$produtos, JoinType::FULL, ['produto_id' => 'id_produto'])
@@ -232,6 +318,14 @@ $cenarios = [
         'tag'    => 'RIGHT JOIN',
         'cor'    => 'secondary',
         'desc'   => 'Une Vendas com Clientes (RIGHT). Revela clientes cadastrados que nunca realizaram compras (como "Cliente Ocioso").',
+        'guia'   => [
+            'faz' => 'Right join preserva todos os registros da coleção da direita e combina os registros correspondentes da esquerda.',
+            'quando' => [
+                'A coleção da direita é a referência que não pode ser reduzida, mesmo sem correspondência.',
+                'Encontre clientes sem compras, usuários sem atividade ou itens sem movimentação.',
+            ],
+            'resultado' => 'Vendas relacionadas aos clientes e também os clientes sem vendas, com os campos da venda vazios quando não há correspondência.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->join(\$clientes, JoinType::RIGHT, ['cliente_id' => 'id_cliente'])
@@ -245,6 +339,14 @@ $cenarios = [
         'tag'    => 'WHERE',
         'cor'    => 'primary',
         'desc'   => 'Aplica múltiplos filtros simultâneos no catálogo via array: Insumos com preço entre R$ 80 e R$ 150 e estoque acima de 10 unidades.',
+        'guia'   => [
+            'faz' => 'Where() aplica condições combinadas para manter apenas os registros que atendem a todos os critérios.',
+            'quando' => [
+                'Filtre por várias propriedades ao mesmo tempo, como categoria, faixa de preço e estoque.',
+                'Use uma lista de condições quando os critérios são declarativos e não exigem uma closure.',
+            ],
+            'resultado' => 'Produtos da categoria Insumo entre R$ 80 e R$ 150, com estoque acima de 10 unidades, ordenados por preço.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$produtos)
             ->where([
@@ -264,6 +366,14 @@ $cenarios = [
         'tag'    => 'UNION ALL',
         'cor'    => 'dark',
         'desc'   => 'Consolida o catálogo de produtos regulares com produtos de Outlet (schemas heterogêneos). O LinqPHP preenche colunas ausentes com null.',
+        'guia'   => [
+            'faz' => 'UnionAll() concatena coleções sem eliminar duplicatas; campos ausentes em uma das estruturas ficam null.',
+            'quando' => [
+                'Una dados de fontes ou categorias diferentes que compartilham parte do formato.',
+                'Use quando quer preservar todos os registros, inclusive duplicados.',
+            ],
+            'resultado' => 'Um catálogo único com produtos regulares e de outlet, ordenado por preço e com null nas colunas inexistentes.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$produtos)
             ->select(['id_produto', 'nome_produto', 'categoria', 'preco'])
@@ -278,6 +388,14 @@ $cenarios = [
         'tag'    => 'DISTINCT',
         'cor'    => 'info',
         'desc'   => 'Quais Estados (UF) já compraram produtos da categoria "Peça"? Elimina duplicidades e retorna valores únicos.',
+        'guia'   => [
+            'faz' => 'Select() escolhe os campos de saída; distinct() remove valores repetidos da projeção.',
+            'quando' => [
+                'Monte uma lista de valores únicos, como estados, categorias ou nomes.',
+                'Combine com filtros e joins para deduplicar apenas os dados que atendem aos critérios.',
+            ],
+            'resultado' => 'A lista sem duplicatas de UFs de clientes que compraram produtos da categoria Peça.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->join(\$produtos, JoinType::INNER, ['produto_id' => 'id_produto'])
@@ -294,6 +412,14 @@ $cenarios = [
         'tag'    => 'CLOSURE',
         'cor'    => 'success',
         'desc'   => 'Executa lógica de negócio em PHP puro: pedidos concluídos de Insumos cujo faturamento da linha (qtd * preco) foi maior que R$ 200,00.',
+        'guia'   => [
+            'faz' => 'Uma closure permite decidir se cada registro passa pelo filtro usando lógica PHP personalizada.',
+            'quando' => [
+                'A regra combina cálculos ou condições que não ficam claras em um filtro declarativo simples.',
+                'Aplique uma regra de negócio específica a cada linha, depois de enriquecer os dados com um join.',
+            ],
+            'resultado' => 'Vendas concluídas de Insumos cujo subtotal (quantidade × preço unitário) supera R$ 200.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->where(['status', '=', 'concluido'])
@@ -315,6 +441,14 @@ $cenarios = [
         'tag'    => 'FIRST OR DEFAULT',
         'cor'    => 'info',
         'desc'   => 'Localiza de forma otimizada (early-exit) o primeiro cliente VIP de Minas Gerais, ou retorna valor default caso não encontre.',
+        'guia'   => [
+            'faz' => 'FirstOrDefault() retorna o primeiro registro que satisfaz o predicado, sem exigir que exista uma correspondência.',
+            'quando' => [
+                'Busque um registro opcional, como uma configuração ou um cliente por critérios.',
+                'Prefira esta variante quando a ausência do resultado for esperada e não for uma exceção.',
+            ],
+            'resultado' => 'A primeira cliente VIP de MG na ordem da coleção: Ana Sousa.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$item = LinqPHP::from(\$clientes)
             ->firstOrDefault(fn(\$c) => \$c['uf'] === 'MG' && \$c['vip'] === true);
@@ -326,6 +460,14 @@ $cenarios = [
         'tag'    => 'FIRST',
         'cor'    => 'info',
         'desc'   => 'Retorna o primeiro cliente VIP de Minas Gerais e lança UnderflowException se nenhum registro corresponder.',
+        'guia'   => [
+            'faz' => 'First() retorna o primeiro registro que satisfaz o predicado e sinaliza com exceção se nenhum for encontrado.',
+            'quando' => [
+                'O registro precisa existir para o fluxo continuar corretamente.',
+                'Use quando ausência indica uma condição inesperada que deve ser tratada.',
+            ],
+            'resultado' => 'A primeira cliente VIP de MG na ordem da coleção: Ana Sousa.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$item = LinqPHP::from(\$clientes)
             ->first(fn(\$c) => \$c['uf'] === 'MG' && \$c['vip'] === true);
@@ -337,6 +479,14 @@ $cenarios = [
         'tag'    => 'LAST',
         'cor'    => 'info',
         'desc'   => 'Localiza o último cliente VIP de Minas Gerais com last(); lastOrDefault() pode retornar um valor alternativo se não houver correspondência.',
+        'guia'   => [
+            'faz' => 'Last() localiza o último registro correspondente; lastOrDefault() oferece uma alternativa quando não há resultado.',
+            'quando' => [
+                'Encontre o registro mais recente ou o último que atende a uma condição na ordem da coleção.',
+                'Escolha a variante com valor padrão se a ausência for válida para o fluxo.',
+            ],
+            'resultado' => 'O último cliente VIP de MG encontrado na coleção: Helio Marques.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$item = LinqPHP::from(\$clientes)
             ->last(fn(\$c) => \$c['uf'] === 'MG' && \$c['vip'] === true);
@@ -348,6 +498,14 @@ $cenarios = [
         'tag'    => 'ANY & ALL',
         'cor'    => 'success',
         'desc'   => 'Verifica em curto-circuito se existe uma venda concluída e se todas as vendas possuem identificador positivo.',
+        'guia'   => [
+            'faz' => 'Any() responde se pelo menos um registro atende a uma condição; all() responde se todos atendem.',
+            'quando' => [
+                'Valide se existe algum item elegível antes de seguir um fluxo.',
+                'Verifique regras gerais de consistência, como todos os registros terem um identificador válido.',
+            ],
+            'resultado' => 'Duas verificações booleanas: há vendas concluídas e todas as vendas têm identificador positivo.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$haVendasConcluidas = LinqPHP::from(\$vendas)
             ->any(fn(\$v) => \$v['status'] === 'concluido');
@@ -365,6 +523,14 @@ $cenarios = [
         'tag'    => 'PLUCK',
         'cor'    => 'info',
         'desc'   => 'Extrai os nomes dos produtos e usa seus IDs como chaves do resultado, sem alterar a coleção original.',
+        'guia'   => [
+            'faz' => 'Pluck() extrai um campo de cada registro e pode indexar o resultado por outro campo.',
+            'quando' => [
+                'Obtenha uma lista ou mapa de valores para menus, lookups ou processamento posterior.',
+                'Use uma chave explícita para buscar rapidamente o valor associado a um identificador.',
+            ],
+            'resultado' => 'Um mapa de IDs de produtos para seus nomes, sem os demais campos do catálogo.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$nomesPorId = LinqPHP::from(\$produtos)
             ->pluck('nome_produto', 'id_produto');
@@ -377,6 +543,14 @@ $cenarios = [
         'tag'    => 'DB-PHP + LINQ',
         'cor'    => 'warning',
         'desc'   => 'Executa consulta SQL real parametrizada via heliomarpm/db-php e encadeia diretamente no LinqPHP através de ->linq().',
+        'guia'   => [
+            'faz' => 'A consulta SQL parametrizada busca dados no SQLite; ->linq() transforma o resultado em uma coleção para continuar o processamento em PHP.',
+            'quando' => [
+                'Busque no banco apenas os registros necessários e depois aplique operações em memória.',
+                'Combine uma consulta SQL com joins ou projeções que dependem de outras coleções PHP.',
+            ],
+            'resultado' => 'Vendas concluídas de clientes VIP, enriquecidas com cidade, estado e dados do produto.',
+        ],
         'codigo' => <<<PHP_WRAP
         // Consulta SQL real parametrizada via DbPHP encadeando diretamente no LinqPHP via ->linq():
         \$linq = DB::query("
@@ -407,6 +581,14 @@ $cenarios = [
         'tag'    => 'SCALAR AGG',
         'cor'    => 'success',
         'desc'   => 'Extração direta e ultrarrápida de métricas numéricas sem overhead de agrupamento: Total faturado, Ticket Médio, Menor e Maior valor.',
+        'guia'   => [
+            'faz' => 'Agregações escalares calculam um único valor para a coleção: soma, média, mínimo, máximo ou contagem.',
+            'quando' => [
+                'Calcule indicadores gerais sem criar grupos, como quantidade de registros ou menor preço.',
+                'Use uma closure quando a métrica depende de um cálculo por registro, como quantidade × preço.',
+            ],
+            'resultado' => 'Uma lista de indicadores: vendas concluídas, itens, faturamento, valor médio por venda, menor preço e maior estoque.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$concluidas = LinqPHP::from(\$vendas)->where(['status', '=', 'concluido']);
 
@@ -435,6 +617,14 @@ $cenarios = [
         'tag'    => 'WHERE SHORTCUTS',
         'cor'    => 'primary',
         'desc'   => 'Combina mapa associativo no where() com atalhos fluentes whereBetween(), whereNotIn() e whereNotNull() para consultas concisas.',
+        'guia'   => [
+            'faz' => 'Atalhos de filtro expressam igualdade, intervalo, exclusão de valores e presença de campo em chamadas fluentes.',
+            'quando' => [
+                'Escreva filtros comuns sem montar manualmente uma lista de condições.',
+                'Encadeie critérios para restringir uma coleção em etapas legíveis.',
+            ],
+            'resultado' => 'Insumos entre R$ 80 e R$ 200, exceto o produto 105 e registros sem nome, ordenados por preço.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$produtos)
             ->where(['categoria' => 'Insumo'])
@@ -451,6 +641,14 @@ $cenarios = [
         'tag'    => 'COMPUTED SELECT',
         'cor'    => 'indigo',
         'desc'   => 'Cria colunas calculadas dinamicamente no mapa híbrido do select() (Subtotal e classificação de Ticket) sem sair da cadeia fluente.',
+        'guia'   => [
+            'faz' => 'Select() escolhe e renomeia campos e também aceita closures para calcular novas colunas a partir de cada registro.',
+            'quando' => [
+                'Prepare os dados para uma tabela ou resposta de API sem alterar a coleção de origem.',
+                'Inclua valores derivados, como subtotal ou uma classificação calculada.',
+            ],
+            'resultado' => 'Vendas concluídas com subtotal e classificação de ticket, ordenadas do maior subtotal para o menor.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->where(['status' => 'concluido'])
@@ -473,6 +671,14 @@ $cenarios = [
         'tag'    => 'GROUP ALIASES',
         'cor'    => 'success',
         'desc'   => 'Agrupa vendas concluídas por categoria renomeando cada métrica agregada diretamente no groupBy() via formato [origem => alias].',
+        'guia'   => [
+            'faz' => 'GroupBy() agrupa registros e permite dar nomes explícitos às métricas calculadas para cada grupo.',
+            'quando' => [
+                'Crie relatórios com totais, médias e contagens por categoria ou outra chave.',
+                'Use aliases para que os nomes da saída sejam claros para quem consome o relatório.',
+            ],
+            'resultado' => 'Uma linha por categoria com total de itens, preço médio e número de vendas concluídas, ordenada pelo total de itens.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
             ->where(['status' => 'concluido'])
@@ -487,25 +693,19 @@ $cenarios = [
         PHP_WRAP,
     ],
 
-    'page_desc' => [
-        'titulo' => 'Paginação 1-based (orderByDescending + page)',
-        'tag'    => 'PAGE & DESC',
-        'cor'    => 'primary',
-        'desc'   => 'Ordena o catálogo do maior para o menor preço com orderByDescending() e extrai diretamente a página 2 (3 itens por página) via page(2, 3).',
-        'codigo' => <<<PHP_WRAP
-        \$linq = LinqPHP::from(\$produtos)
-            ->orderByDescending('preco')
-            ->page(2, 3)
-            ->select(['id_produto', 'nome_produto', 'categoria', 'preco', 'estoque'])
-            ->toObject();
-        PHP_WRAP,
-    ],
-
     'conjuntos_except_intersect' => [
         'titulo' => 'Operações de Conjunto (except + intersect)',
         'tag'    => 'SET OPS',
         'cor'    => 'warning',
         'desc'   => 'Compara categorias entre o catálogo regular e o outlet em O(N + M): identifica categorias exclusivas com except() e compartilhadas com intersect().',
+        'guia'   => [
+            'faz' => 'Except() encontra valores presentes apenas na primeira coleção; intersect() encontra valores compartilhados.',
+            'quando' => [
+                'Compare categorias, permissões ou identificadores entre duas coleções.',
+                'Use a chave de comparação quando os registros são arrays e a comparação deve considerar apenas um campo.',
+            ],
+            'resultado' => 'As categorias exclusivas do catálogo regular e as categorias presentes tanto nele quanto no outlet.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$soRegular = LinqPHP::from(\$produtos)
             ->except(\$produtosOutlet, 'categoria')
@@ -529,6 +729,14 @@ $cenarios = [
         'tag'    => 'SINGLE & PHP',
         'cor'    => 'info',
         'desc'   => 'Demonstra single(), indexBy(), chunk() e as interfaces nativas Countable e JsonSerializable integradas diretamente à instância LinqPHP.',
+        'guia'   => [
+            'faz' => 'Single() exige exatamente um resultado; indexBy() cria chaves por campo; chunk() divide os registros em lotes. A instância também pode ser contada e serializada como JSON.',
+            'quando' => [
+                'Valide unicidade quando zero ou múltiplos resultados indicam um problema.',
+                'Crie mapas de consulta, processe lotes ou use a coleção com funções PHP que esperam Countable/JsonSerializable.',
+            ],
+            'resultado' => 'Um resumo dos clientes VIP: quantidade, cliente VIP único da BA, consulta por ID, lotes de dois e tamanho do JSON serializado.',
+        ],
         'codigo' => <<<PHP_WRAP
         \$vips    = LinqPHP::from(\$clientes)->where(['vip' => true]);
         \$unicoBa = \$vips->single(fn(\$c) => \$c['uf'] === 'BA');
@@ -2061,6 +2269,7 @@ if ($isApiRequest) {
             'tag'    => $dadosCenario['tag'],
             'cor'    => $dadosCenario['cor'],
             'desc'   => $dadosCenario['desc'],
+            'guia'   => $dadosCenario['guia'],
         ],
         'codigo'       => $codigoAtivo,
         'codigoPadrao' => $dadosCenario['codigo'],
@@ -2087,6 +2296,7 @@ foreach ($cenarios as $key => $c) {
         'tag'    => $c['tag'],
         'cor'    => $c['cor'],
         'desc'   => $c['desc'],
+        'guia'   => $c['guia'],
         'codigo' => $c['codigo'],
     ];
 }
@@ -2620,7 +2830,28 @@ if (!function_exists('renderGrid')) {
                                 </span>
                             </div>
                             <h4 class="fw-bold text-white mb-1" style="letter-spacing: -0.02em;">{{ cenarioAtualObj.titulo || '<?= $dadosCenario['titulo'] ?>' }}</h4>
-                            <p class="mb-0" style="color: #8b949e; font-size: 0.92rem;">{{ cenarioAtualObj.desc || '<?= $dadosCenario['desc'] ?>' }}</p>
+                            <div v-if="cenarioAtualObj.guia" class="row g-2 mt-2">
+                                <div class="col-md-6">
+                                    <div class="h-100 rounded-3 p-3" style="background: rgba(139, 92, 246, 0.08); border: 1px solid rgba(139, 92, 246, 0.2);">
+                                        <h6 class="fw-bold mb-2 text-white">O que faz</h6>
+                                        <p class="mb-0 small" style="color: #cbd5e1;">{{ cenarioAtualObj.guia.faz }}</p>
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="h-100 rounded-3 p-3" style="background: rgba(0, 163, 255, 0.06); border: 1px solid rgba(0, 163, 255, 0.18);">
+                                        <h6 class="fw-bold mb-2 text-white">Quando usar</h6>
+                                        <ul class="mb-0 ps-3 small" style="color: #cbd5e1;">
+                                            <li v-for="caso in cenarioAtualObj.guia.quando" :key="caso">{{ caso }}</li>
+                                        </ul>
+                                    </div>
+                                </div>
+                                <div class="col-12">
+                                    <div class="rounded-3 px-3 py-2" style="background: rgba(34, 197, 94, 0.06); border-left: 3px solid rgba(34, 197, 94, 0.55);">
+                                        <span class="fw-bold small text-white me-1">Resultado deste exemplo:</span>
+                                        <span class="small" style="color: #cbd5e1;">{{ cenarioAtualObj.guia.resultado }}</span>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -2682,7 +2913,7 @@ if (!function_exists('renderGrid')) {
                                     <span class="text-white fw-bold small text-uppercase" style="letter-spacing: 0.05em;">💻 Pipeline LINQ Editável</span>
                                     <span class="small d-none d-sm-inline" style="color: #8b949e;">(PHP 8.1+)</span>
                                     <span class="badge bg-success-subtle text-success border border-success border-opacity-25 font-monospace" style="font-size: 0.7rem;">
-                                        <i class="bi bi-shield-check me-1"></i> Sandbox Blindada
+                                        <i class="bi bi-shield-check me-1"></i> <!-- Sandbox Blindada -->
                                     </span>
                                 </div>
                                 <div class="d-flex align-items-center gap-2">
