@@ -34,6 +34,14 @@ Prefira PHP nativo quando a transformação for pequena e uma função como `arr
 
 Se os dados ainda estão no banco, mantenha no SQL os filtros e operações que fazem sentido executar lá, em vez de carregar tudo para processar em memória. O LinqPHP complementa esse fluxo quando você precisa continuar, em PHP, a transformação de uma ou mais coleções do PHP.
 
+### Volume de dados e memória
+
+- **Faixa ideal padrão:** dezenas a centenas de milhares de registros *in-memory* (até ~1 milhão de registros com `memory_limit=1G`, variando conforme a quantidade de colunas e o encadeamento).
+- **Para volumes maiores:**
+  - Aplique `where()` e `select()` **antes** de `join()` ou `groupBy()` para reduzir linhas e colunas o quanto antes.
+  - Ajuste o `memory_limit` do PHP (ex.: `php -d memory_limit=2G`) quando precisar materializar coleções acima de ~500k–1M de registros simultâneos.
+  - Em cenários com múltiplos milhões de registros ou ETL contínuo, processe em lotes na origem (paginação ou streaming do banco/arquivo) passando cada lote para o `LinqPHP`.
+
 ### Benchmark
 
 <img src="./bench-v2.0.0.png" alt="Benchmark" width="100%" />
@@ -528,7 +536,13 @@ composer format:fix
 composer qa
 ```
 
-O script `composer bench` desativa o Xdebug para reduzir a interferência na medição. `composer perform` não altera essa configuração; se o Xdebug estiver ativo, desative-o no ambiente antes de executar o PHPBench:
+`composer bench` usa fixtures determinísticas, uma execução de aquecimento e sete amostras por cenário. O relatório exibe os 45 métodos públicos e os 18 workloads compostos em uma tabela: cada linha representa um cenário e cada coluna um tamanho de dataset. Cada célula mostra mediana e desvio absoluto mediano (MAD) em microssegundos. Para salvar os resultados detalhados em JSON:
+
+```bash
+php -d xdebug.mode=off ./benchmarks/run.php --report=benchmarks/results/baseline.json
+```
+
+O benchmark customizado desativa o Xdebug para reduzir a interferência na medição. `composer perform` não altera essa configuração; se o Xdebug estiver ativo, desative-o no ambiente antes de executar o PHPBench:
 
 ```powershell
 $env:XDEBUG_MODE = 'off'

@@ -243,14 +243,14 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                     if (is_int($val) || is_string($val)) {
                         if (isset($rightIndex[$val])) {
                             foreach ($rightIndex[$val] as $r) {
-                                $result[] = array_merge($l, $r);
+                                $result[] = array_replace($l, $r);
                             }
                         }
                     } elseif ($val !== null) {
                         $key = $this->encodeHashKey($val);
                         if (isset($rightIndex[$key])) {
                             foreach ($rightIndex[$key] as $r) {
-                                $result[] = array_merge($l, $r);
+                                $result[] = array_replace($l, $r);
                             }
                         }
                     }
@@ -273,7 +273,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                     if (is_int($val) || is_string($val)) {
                         if (isset($rightIndex[$val])) {
                             foreach ($rightIndex[$val] as $r) {
-                                $result[] = array_merge($l, $r);
+                                $result[] = array_replace($l, $r);
                             }
                             continue;
                         }
@@ -281,7 +281,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                         $key = $this->encodeHashKey($val);
                         if (isset($rightIndex[$key])) {
                             foreach ($rightIndex[$key] as $r) {
-                                $result[] = array_merge($l, $r);
+                                $result[] = array_replace($l, $r);
                             }
                             continue;
                         }
@@ -290,7 +290,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                     $nullFill = count($l) === $leftKeysCount
                         ? $rightNullTemplate
                         : $this->nullFillRightOnly($l, $joinData);
-                    $result[] = array_merge($l, $nullFill);
+                    $result[] = array_replace($l, $nullFill);
                 }
 
                 $this->data = $result;
@@ -311,14 +311,14 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
                 if ($key !== null && isset($rightIndex[$key])) {
                     foreach ($rightIndex[$key] as $r) {
-                        $result[] = array_merge($l, $r);
+                        $result[] = array_replace($l, $r);
                     }
                     $matchedRightKeys[$key] = true;
                 } elseif ($isFull) {
                     $nullFill = count($l) === $leftKeysCount
                         ? $rightNullTemplate
                         : $this->nullFillRightOnly($l, $joinData);
-                    $result[] = array_merge($l, $nullFill);
+                    $result[] = array_replace($l, $nullFill);
                 }
             }
 
@@ -330,7 +330,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                     $nullFill = count($r) === $rightKeysCount
                         ? $leftNullTemplate
                         : $this->nullFillRightOnly($r, $this->data);
-                    $result[] = array_merge($nullFill, $r);
+                    $result[] = array_replace($nullFill, $r);
                 }
             }
 
@@ -372,7 +372,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
             if ($key !== null && isset($rightIndex[$key])) {
                 foreach ($rightIndex[$key] as $r) {
-                    $result[] = array_merge($l, $r);
+                    $result[] = array_replace($l, $r);
                 }
                 if ($isRightOrFull) {
                     $matchedRightKeys[$key] = true;
@@ -381,7 +381,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 $nullFill = count($l) === $leftKeysCount
                     ? $rightNullTemplate
                     : $this->nullFillRightOnly($l, $joinData);
-                $result[] = array_merge($l, $nullFill);
+                $result[] = array_replace($l, $nullFill);
             }
         }
 
@@ -393,7 +393,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                     $nullFill = count($r) === $rightKeysCount
                         ? $leftNullTemplate
                         : $this->nullFillRightOnly($r, $this->data);
-                    $result[] = array_merge($nullFill, $r);
+                    $result[] = array_replace($nullFill, $r);
                 }
             }
         }
@@ -516,6 +516,20 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *     ['id' => 2, 'name' => 'Jane', 'age' => 30, 'status' => 'pending', 'city' => 'New York', 'price' => 120.0],
      *     ['id' => 3, 'name' => 'John', 'age' => 35, 'status' => 'inactive', 'city' => 'Paris', 'price' => 200.0],
      * ];
+     *
+     * // AND é a condição padrão entre múltiplas tuplas de condição
+     * ->where([['status', '=', 'active'], ['age', '>=', 18]])
+     * // ou mapa associativo (=):
+     * ->where(['status' => 'active', 'city' => 'London'])
+     *
+     * OR (ou AND + OR misturados) hoje só funciona usando closure (sozinha ou combinada com tuplas no mesmo array):
+     * // Apenas OR (fast-path direto em C via array_filter)
+     * ->where(fn($r) => $r['status'] === 'active' || $r['vip'] === true)
+     * // AND + OR na mesma chamada
+     * ->where([
+     *     ['age', '>=', 18],
+     *     fn($r) => $r['status'] === 'active' || $r['vip'] === true,
+     * ])
      *
      * // Intervalos com between e exclusões com not in
      * $result = LinqPHP::from($data)
