@@ -2,6 +2,8 @@
 
 namespace Benchmarks;
 
+use Closure;
+
 class BenchmarkRunner
 {
     private const NAME_WIDTH = 45;
@@ -39,8 +41,13 @@ class BenchmarkRunner
 
         $this->printHeader($dataSizes);
 
-        foreach ($suites as $index => $suite) {
-            $this->runBenchmark($suite, $dataSizes, $index % 2 === 1);
+        $index = 0;
+        foreach ($suites as $key => $suite) {
+            $name = $suite instanceof BenchmarkSuite ? $suite->name() : (string)$key;
+            $operation = $suite instanceof BenchmarkSuite ? $suite->run(...) : $suite;
+
+            $this->runBenchmark($name, $operation, $dataSizes, $index % 2 === 1);
+            $index++;
         }
 
         $this->printGithubAnnotations();
@@ -48,7 +55,7 @@ class BenchmarkRunner
         echo PHP_EOL;
     }
 
-    private function runBenchmark(BenchmarkSuite $suite, array $dataSizes, bool $isEven = false): void
+    private function runBenchmark(string $name, Closure $operation, array $dataSizes, bool $isEven = false): void
     {
         $results = [];
         $totalWidth = self::NAME_WIDTH + count($dataSizes) * (self::COL_WIDTH + 2);
@@ -56,30 +63,36 @@ class BenchmarkRunner
 
         if ($canFit) {
             // Em terminais que acomodam toda a largura, inicializa com status pendente (...)
-            $this->printRow($suite->name(), $results, $dataSizes, $isEven, false);
+            $this->printRow($name, $results, $dataSizes, $isEven, false);
         }
 
         foreach ($dataSizes as $dataSize) {
             if (!$canFit) {
                 // Em telas menores, exibe indicador compacto de progresso que nunca quebra a tela
-                $this->printProgress($suite->name(), $dataSize);
+                $this->printProgress($name, $dataSize);
             }
 
             $data = Data\DataFactory::generate($dataSize);
 
-            $startTime = microtime(true);
-            $startMemory = memory_get_usage(true);
+            if (function_exists('memory_reset_peak_usage')) {
+                memory_reset_peak_usage();
+            }
 
-            $suite->run($data);
+            $startMemory = memory_get_usage(false);
+            $startTime = microtime(true);
+
+            $operation($data);
 
             $results[$dataSize] = [
                 'time' => microtime(true) - $startTime,
-                'memory' => (memory_get_peak_usage(true) - $startMemory) / 1024 / 1024,
+                'memory' => max(0, memory_get_peak_usage(false) - $startMemory) / 1024 / 1024,
             ];
+
+            unset($data);
 
             if ($canFit) {
                 // Reimprime a mesma linha na tela larga atualizando a coluna
-                $this->printRow($suite->name(), $results, $dataSizes, $isEven, false);
+                $this->printRow($name, $results, $dataSizes, $isEven, false);
             }
         }
 
@@ -89,7 +102,7 @@ class BenchmarkRunner
         }
 
         // Imprime a linha definitiva completa com quebra de linha atômica
-        $this->printRow($suite->name(), $results, $dataSizes, $isEven, true);
+        $this->printRow($name, $results, $dataSizes, $isEven, true);
     }
 
     private function canFitFullRow(int $totalWidth): bool
@@ -140,10 +153,10 @@ class BenchmarkRunner
     // 2. Método auxiliar para decidir a cor baseado na velocidade
     private function getColorForTime(float $seconds): string
     {
-        if ($seconds < 0.6) {
+        if ($seconds < 2) {
             return self::COLOR_GREEN;
         }
-        if ($seconds < 1.1) {
+        if ($seconds < 4) {
             return self::COLOR_YELLOW;
         }
         return self::COLOR_RED;
@@ -153,7 +166,7 @@ class BenchmarkRunner
     private function printHeader(array $dataSizes): void
     {
         // Formata o texto primeiro, depois aplica a cor
-        $title = sprintf('%-' . self::NAME_WIDTH . 's', 'Total de linhas do dataset ->');
+        $title = sprintf('%-' . self::NAME_WIDTH . 's', 'Method / workload (Lines ->)');
         echo self::COLOR_CYAN . self::COLOR_BOLD . $title . self::COLOR_RESET;
 
         foreach ($dataSizes as $size) {
@@ -191,12 +204,14 @@ class BenchmarkRunner
             $time = $results[$size]['time'];
             $memory = $results[$size]['memory'];
 
-            // Formata os dados no tamanho exato
+            // Formata os dados no tamanho exato em milissegundos e megabytes
             // Subtraímos 1 do COL_WIDTH porque o formato nativo com "MB" já ocupa bastante espaço
-            $resultStr = sprintf('%6.4fs / %5.2f MB ', $time, $memory);
+            // $resultStr = sprintf('%6.4fs / %5.2f MB ', $time, $memory);
+            $timeMs = $time * 1000;
+            $resultStr = sprintf('%6.1fms / %5.2fmb ', $timeMs, $memory);
 
             // Se a string final for menor que a largura da coluna, preenche com espaços extras para alinhar
-            $resultStr = str_pad($resultStr, self::COL_WIDTH, ' ');
+            $resultStr = str_pad($resultStr, self::COL_WIDTH, ' ', STR_PAD_RIGHT);
 
             $color = $this->getColorForTime($time);
 

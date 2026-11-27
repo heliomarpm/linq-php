@@ -32,19 +32,19 @@ class BenchPerformance
             $this->produtos[] = [
                 'id_produto' => $i,
                 'nome_produto' => 'Produto ' . $i,
-                'categoria' => 'Categoria ' . random_int(1, 5),
+                'categoria' => 'Categoria ' . (($i % 5) + 1),
             ];
         }
 
         // 2. Gera tabela principal de Vendas e tabela para Distinct
         for ($i = 0; $i < $tamanho; $i++) {
-            $produto_id = random_int(0, $qtdProdutos - 1);
-            $status = $statusOptions[array_rand($statusOptions)];
+            $produto_id = $i % $qtdProdutos;
+            $status = $statusOptions[$i % count($statusOptions)];
 
             $this->vendas[] = [
                 'id_venda' => $i,
                 'produto_id' => $produto_id,
-                'valor' => random_int(10, 1000) / 10,
+                'valor' => ((($i * 97) % 991) + 10) / 10,
                 'status' => $status,
             ];
 

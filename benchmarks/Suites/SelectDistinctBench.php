@@ -9,7 +9,7 @@ class SelectDistinctBench extends BenchmarkSuite
 {
     public function name(): string
     {
-        return 'Select->Distinct (product_id, status)';
+        return 'Select->Distinct';
     }
 
     public function run(array $data): void

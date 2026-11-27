@@ -112,10 +112,9 @@ $cenarios = [
         ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
-            ->where(['status', '=', 'concluido'])
             ->join(\$produtos, JoinType::INNER, ['produto_id' => 'id_produto'])
             ->join(\$clientes, JoinType::INNER, ['cliente_id' => 'id_cliente'])
-            ->where(['vip', '=', true])
+            ->where([['vip', '=', true], ['status', '=', 'concluido']])
             ->orderByKey('id_venda', 'asc')
             ->select([
                 'id_venda'     => 'Código Venda',
