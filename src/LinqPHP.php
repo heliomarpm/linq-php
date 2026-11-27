@@ -29,7 +29,17 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     private readonly int $startMemory;
 
     /**
-     * @param list<array<string, mixed>> $data
+     * Inicializa uma nova instância da classe com a coleção fornecida.
+     *
+     * @param list<array<string, mixed>> $data Coleção inicial de registros associativos.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $linq = new LinqPHP([
+     *     ['id' => 1, 'name' => 'John'],
+     *     ['id' => 2, 'name' => 'Jane'],
+     * ]);
+     * ```
      */
     public function __construct(array $data)
     {
@@ -485,6 +495,16 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     /**
      * Filtra a coleção de dados aceitando arrays de condições estruturadas, operadores relacionais ou closures customizadas.
      *
+     * Regras de combinação lógica (`AND` e `OR`):
+     * - Um array de múltiplas condições/closures é sempre combinado com **`AND`** (com curto-circuito).
+     * - Para **`OR`**, utilize uma closure com `||` (sozinha ou combinada com tuplas dentro do mesmo array para expressar `AND` + `OR`).
+     *
+     * Formatos aceitos para condições:
+     * - Tupla completa: `['campo', 'operador', $valor]` (ou `['campo', 'is null']` / `['campo', 'is not null']`).
+     * - Tupla curta de igualdade: `['campo', $valor]` (equivalente a `['campo', '=', $valor]`).
+     * - Mapa associativo de igualdade (`AND`): `['status' => 'active', 'city' => 'London']`.
+     * - Closure: `fn(array $item): bool => ...` (em chamada única executa direto via `array_filter`).
+     *
      * Operadores suportados nas tuplas de condição `['campo', 'operador', $valor]`:
      * - Igualdade e Desigualdade:
      *   - `=`, `==`: Igualdade ampla (`$item == $valor`).
@@ -500,12 +520,15 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * - Intervalos:
      *   - `between`: Valor contido no intervalo fechado `[$min, $max]` (inclusivo: `$min <= $item && $item <= $max`).
      *   - `not between`: Valor fora do intervalo `[$min, $max]` (exclusivo: `$item < $min || $item > $max`).
+     * - Nulos:
+     *   - `is null`: Campo ausente ou `null`.
+     *   - `is not null`: Campo preenchido (não nulo).
      * - Busca em Strings:
      *   - `startswith`: String inicia com o prefixo especificado.
      *   - `endswith`: String termina com o sufixo especificado.
      *   - `contains`: String contém a substring especificada.
      *
-     * @param array<array-key, mixed>|callable $conditions Condição única `['campo', 'op', $valor]`, closure `fn($item) => bool`, ou array contendo múltiplas condições/closures.
+     * @param array<array-key, mixed>|callable $conditions Condição única `['campo', 'op', $valor]`, tupla curta `['campo', $valor]`, mapa associativo `['campo' => $valor]`, closure `fn($item) => bool`, ou array combinando múltiplas condições/closures com `AND`.
      * @param bool $caseSensitive Define se comparações textuais diferenciam maiúsculas/minúsculas (padrão: false, com normalização UTF-8).
      * @return self A própria instância fluente com os dados filtrados.
      *
@@ -517,21 +540,12 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *     ['id' => 3, 'name' => 'John', 'age' => 35, 'status' => 'inactive', 'city' => 'Paris', 'price' => 200.0],
      * ];
      *
-     * // AND é a condição padrão entre múltiplas tuplas de condição
-     * ->where([['status', '=', 'active'], ['age', '>=', 18]])
-     * // ou mapa associativo (=):
-     * ->where(['status' => 'active', 'city' => 'London'])
+     * // Condição simples, tupla curta ou mapa associativo (AND)
+     * $maiores = LinqPHP::from($data)->where(['age', '>', 30])->toArray();
+     * $ativos  = LinqPHP::from($data)->where(['status', 'active'])->toArray();
+     * $mapa    = LinqPHP::from($data)->where(['status' => 'active', 'city' => 'London'])->toArray();
      *
-     * OR (ou AND + OR misturados) hoje só funciona usando closure (sozinha ou combinada com tuplas no mesmo array):
-     * // Apenas OR (fast-path direto em C via array_filter)
-     * ->where(fn($r) => $r['status'] === 'active' || $r['vip'] === true)
-     * // AND + OR na mesma chamada
-     * ->where([
-     *     ['age', '>=', 18],
-     *     fn($r) => $r['status'] === 'active' || $r['vip'] === true,
-     * ])
-     *
-     * // Intervalos com between e exclusões com not in
+     * // Múltiplas condições combinadas com AND
      * $result = LinqPHP::from($data)
      *     ->where([
      *         ['price', 'between', [40.0, 150.0]],
@@ -540,17 +554,16 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *     ])
      *     ->toArray();
      *
-     * // Desigualdade e comparações estritas
-     * $result = LinqPHP::from($data)
-     *     ->where([
-     *         ['status', '!=', 'inactive'],
-     *         ['age', '>=', 25],
-     *     ])
+     * // OR e combinação AND + OR na mesma chamada
+     * $orOnly = LinqPHP::from($data)
+     *     ->where(fn(array $r): bool => $r['status'] === 'active' || $r['vip'] === true)
      *     ->toArray();
      *
-     * // Usando Closures customizadas
-     * $result = LinqPHP::from($data)
-     *     ->where(fn($item) => $item['id'] % 2 !== 0)
+     * $andComOr = LinqPHP::from($data)
+     *     ->where([
+     *         ['age', '>=', 18],
+     *         fn(array $r): bool => $r['status'] === 'active' || $r['vip'] === true,
+     *     ])
      *     ->toArray();
      *
      * // Condição simples direta em array
@@ -781,7 +794,17 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     /**
      * Filtra registros cujo valor do campo pertença à lista informada (lookup O(1)).
      *
-     * @param list<mixed> $values
+     * @param string $field Nome do campo a ser avaliado.
+     * @param list<mixed> $values Lista de valores permitidos.
+     * @param bool $caseSensitive Define se comparações textuais diferenciam maiúsculas/minúsculas (padrão: false).
+     * @return self A própria instância fluente com os dados filtrados.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $result = LinqPHP::from($users)
+     *     ->whereIn('role', ['admin', 'manager'])
+     *     ->toArray();
+     * ```
      */
     public function whereIn(string $field, array $values, bool $caseSensitive = false): self
     {
@@ -791,7 +814,17 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     /**
      * Filtra registros cujo valor do campo não pertença à lista informada (lookup O(1)).
      *
-     * @param list<mixed> $values
+     * @param string $field Nome do campo a ser avaliado.
+     * @param list<mixed> $values Lista de valores excluídos.
+     * @param bool $caseSensitive Define se comparações textuais diferenciam maiúsculas/minúsculas (padrão: false).
+     * @return self A própria instância fluente com os dados filtrados.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $result = LinqPHP::from($users)
+     *     ->whereNotIn('status', ['banned', 'inactive'])
+     *     ->toArray();
+     * ```
      */
     public function whereNotIn(string $field, array $values, bool $caseSensitive = false): self
     {
@@ -800,6 +833,18 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
     /**
      * Filtra registros cujo valor do campo esteja dentro do intervalo fechado [$min, $max].
+     *
+     * @param string $field Nome do campo a ser avaliado.
+     * @param mixed $min Limite inferior inclusivo do intervalo.
+     * @param mixed $max Limite superior inclusivo do intervalo.
+     * @return self A própria instância fluente com os dados filtrados.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $result = LinqPHP::from($users)
+     *     ->whereBetween('age', 18, 40)
+     *     ->toArray();
+     * ```
      */
     public function whereBetween(string $field, mixed $min, mixed $max): self
     {
@@ -808,6 +853,16 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
     /**
      * Filtra registros cujo valor do campo seja null ou ausente.
+     *
+     * @param string $field Nome do campo a ser verificado.
+     * @return self A própria instância fluente com os dados filtrados.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $ativos = LinqPHP::from($users)
+     *     ->whereNull('deleted_at')
+     *     ->toArray();
+     * ```
      */
     public function whereNull(string $field): self
     {
@@ -816,6 +871,16 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
     /**
      * Filtra registros cujo valor do campo não seja null.
+     *
+     * @param string $field Nome do campo a ser verificado.
+     * @return self A própria instância fluente com os dados filtrados.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $comEmail = LinqPHP::from($users)
+     *     ->whereNotNull('email')
+     *     ->toArray();
+     * ```
      */
     public function whereNotNull(string $field): self
     {
@@ -831,6 +896,16 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *
      * @return LinqPHP A instância atual da classe.
      * @throws InvalidArgumentException Quando uma operação de agregação não for suportada.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $resumo = LinqPHP::from($vendas)
+     *     ->groupBy(['vendedor'], [
+     *         'sum'   => ['valor' => 'total_vendido'],
+     *         'count' => ['id' => 'qtd_vendas'],
+     *     ])
+     *     ->toArray();
+     * ```
      */
     public function groupBy(array $groupingFields, array $aggregations = []): self
     {
@@ -936,11 +1011,23 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     /**
      * Seleciona os elementos do array de dados com base nas chaves fornecidas ou projeta cada linha via closure.
      *
-     * @param array<int|string, string|callable>|(callable(array<string, mixed>): array<string, mixed>) $selectors
+     * @param array<int|string, string|callable>|(callable(array<string, mixed>): array<string, mixed>) $selectors Lista de colunas, mapa de aliases/closures ou closure de linha inteira.
      * @param bool $strict Define o comportamento estrito da seleção.
      *
      * @return LinqPHP Retorna a instância atual para encadeamento (fluent interface).
      * @throws InvalidArgumentException Quando strict = true e uma ou mais chaves não existem, ou quando uma closure de linha não retorna array.
+     *
+     * Exemplo de uso:
+     * ```php
+     * // Seleção simples, aliases e campo calculado
+     * $result = LinqPHP::from($users)
+     *     ->select([
+     *         'id',
+     *         'name'  => 'nome_completo',
+     *         'faixa' => fn(array $r): string => $r['age'] >= 30 ? 'Sênior' : 'Pleno',
+     *     ])
+     *     ->toArray();
+     * ```
      */
     public function select(array|callable $selectors = [], bool $strict = false): self
     {
@@ -1338,7 +1425,13 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @return self A própria instância com os itens restantes.
      * @throws InvalidArgumentException Quando $count for negativo.
      *
-     * @example LinqPHP::from($data)->skip(10)->take(5)->toArray();
+     * Exemplo de uso:
+     * ```php
+     * $result = LinqPHP::from($data)
+     *     ->skip(10)
+     *     ->take(5)
+     *     ->toArray();
+     * ```
      */
     public function skip(int $count): self
     {
@@ -1361,6 +1454,14 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @param int $perPage Quantidade de registros por página (mínimo 1).
      * @return self A própria instância contendo apenas a fatia da página.
      * @throws InvalidArgumentException Quando $page ou $perPage forem menores que 1.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $pagina2 = LinqPHP::from($vendas)
+     *     ->orderByKey('id')
+     *     ->page(2, 10)
+     *     ->toArray();
+     * ```
      */
     public function page(int $page, int $perPage): self
     {
@@ -1383,6 +1484,13 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @param list<array<string, mixed>> $other Coleção cujos elementos devem ser excluídos.
      * @param string|callable|null $keySelector Coluna escalar, closure projetora ou null para comparação integral.
      * @return self A própria instância contendo os elementos exclusivos da coleção atual.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $exclusivos = LinqPHP::from($usuariosA)
+     *     ->except($usuariosB, 'id')
+     *     ->toArray();
+     * ```
      */
     public function except(array $other, string|callable|null $keySelector = null): self
     {
@@ -1415,6 +1523,13 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @param list<array<string, mixed>> $other Coleção usada para interseção.
      * @param string|callable|null $keySelector Coluna escalar, closure projetora ou null para comparação integral.
      * @return self A própria instância contendo os elementos comuns às duas coleções.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $comuns = LinqPHP::from($usuariosA)
+     *     ->intersect($usuariosB, 'id')
+     *     ->toArray();
+     * ```
      */
     public function intersect(array $other, string|callable|null $keySelector = null): self
     {
@@ -1503,6 +1618,13 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *
      * @param callable|string $key Nome da coluna ou closure de extração/comparação.
      * @return self A própria instância com os dados ordenados em ordem decrescente.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $ranking = LinqPHP::from($vendas)
+     *     ->orderByDescending('valor')
+     *     ->toArray();
+     * ```
      */
     public function orderByDescending(callable|string $key): self
     {
@@ -1621,7 +1743,16 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     }
 
     /**
+     * Retorna a coleção processada como uma lista de arrays associativos.
+     *
      * @return list<array<string, mixed>>
+     *
+     * Exemplo de uso:
+     * ```php
+     * $dados = LinqPHP::from($users)
+     *     ->where(['status', 'active'])
+     *     ->toArray();
+     * ```
      */
     public function toArray(): array
     {
@@ -1632,6 +1763,14 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * Permite iterar diretamente sobre a instância com `foreach ($linq as $item)`.
      *
      * @return Traversable<int, array<string, mixed>>
+     *
+     * Exemplo de uso:
+     * ```php
+     * $consulta = LinqPHP::from($users)->where(['status', 'active']);
+     * foreach ($consulta as $item) {
+     *     // iteração direta via IteratorAggregate
+     * }
+     * ```
      */
     public function getIterator(): Traversable
     {
@@ -1642,6 +1781,11 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * Permite serializar diretamente a instância com `json_encode($linq)`.
      *
      * @return list<array<string, mixed>>
+     *
+     * Exemplo de uso:
+     * ```php
+     * $json = json_encode(LinqPHP::from($users)->where(['status', 'active']));
+     * ```
      */
     public function jsonSerialize(): array
     {
@@ -1654,6 +1798,12 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @param string|(callable(array<string, mixed>): (int|string)) $keySelector Coluna escalar ou closure que retorna chave int|string.
      * @return array<int|string, array<string, mixed>> Mapa indexado pela chave extraída.
      * @throws InvalidArgumentException Quando a chave extraída for ausente ou não for int|string.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $porId = LinqPHP::from($users)->indexBy('id');
+     * // [1 => ['id' => 1, 'name' => 'John'], ...]
+     * ```
      */
     public function indexBy(string|callable $keySelector): array
     {
@@ -1687,6 +1837,11 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @param int $size Tamanho máximo de cada lote (mínimo 1).
      * @return list<list<array<string, mixed>>> Lista de lotes.
      * @throws InvalidArgumentException Quando $size for menor que 1.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $lotes = LinqPHP::from($users)->chunk(50);
+     * ```
      */
     public function chunk(int $size): array
     {
@@ -1799,6 +1954,12 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @param (callable(array<string, mixed>): bool)|null $predicate Função opcional para testar cada elemento.
      * @return mixed O primeiro item correspondente.
      * @throws UnderflowException Quando a coleção está vazia ou nenhum item corresponde.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $primeiro = LinqPHP::from($users)->first();
+     * $admin    = LinqPHP::from($users)->first(fn(array $u): bool => $u['role'] === 'admin');
+     * ```
      */
     public function first(?callable $predicate = null): mixed
     {
@@ -1821,6 +1982,12 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @param (callable(array<string, mixed>): bool)|null $predicate Função opcional para testar cada elemento.
      * @return mixed O último item correspondente.
      * @throws UnderflowException Quando a coleção está vazia ou nenhum item corresponde.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $ultimo      = LinqPHP::from($users)->last();
+     * $ultimoAtivo = LinqPHP::from($users)->last(fn(array $u): bool => $u['status'] === 'active');
+     * ```
      */
     public function last(?callable $predicate = null): mixed
     {
@@ -1849,6 +2016,14 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @param (callable(array<string, mixed>): bool)|null $predicate Função opcional para testar cada elemento.
      * @param mixed $default Valor retornado quando não houver correspondência. Padrão é null.
      * @return mixed O último item correspondente ou o valor padrão.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $ultimo = LinqPHP::from($users)->lastOrDefault(
+     *     fn(array $u): bool => $u['status'] === 'active',
+     *     default: ['id' => 0, 'name' => 'Visitante']
+     * );
+     * ```
      */
     public function lastOrDefault(?callable $predicate = null, mixed $default = null): mixed
     {
@@ -1878,6 +2053,11 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @return mixed O único item correspondente.
      * @throws UnderflowException Quando a coleção está vazia ou nenhum item corresponde.
      * @throws OverflowException Quando mais de um item corresponde.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $usuario = LinqPHP::from($users)->single(fn(array $u): bool => $u['id'] === 10);
+     * ```
      */
     public function single(?callable $predicate = null): mixed
     {
@@ -1920,6 +2100,14 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * @param mixed $default Valor retornado quando nenhum item corresponder.
      * @return mixed O único item correspondente ou $default.
      * @throws OverflowException Quando mais de um item corresponde.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $usuario = LinqPHP::from($users)->singleOrDefault(
+     *     fn(array $u): bool => $u['email'] === 'admin@empresa.com',
+     *     default: null
+     * );
+     * ```
      */
     public function singleOrDefault(?callable $predicate = null, mixed $default = null): mixed
     {
@@ -1955,6 +2143,11 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *
      * @param (callable(array<string, mixed>): bool)|null $predicate Função opcional para testar cada elemento.
      * @return bool True quando algum elemento corresponder; sem predicado, indica se a coleção não está vazia.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $temAdmin = LinqPHP::from($users)->any(fn(array $u): bool => $u['role'] === 'admin');
+     * ```
      */
     public function any(?callable $predicate = null): bool
     {
@@ -1976,6 +2169,11 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *
      * @param callable(array<string, mixed>): bool $predicate Função para testar cada elemento.
      * @return bool False ao encontrar o primeiro elemento que não corresponder; true para coleção vazia.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $todosAtivos = LinqPHP::from($users)->all(fn(array $u): bool => $u['status'] === 'active');
+     * ```
      */
     public function all(callable $predicate): bool
     {

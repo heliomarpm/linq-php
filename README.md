@@ -62,6 +62,22 @@ composer require heliomarpm/linq-php
 
 A classe LinqPHP utiliza uma interface fluida (method chaining). Todas as operações retornam a própria instância (exceto os métodos de saída `toArray` e `toObject`), permitindo encadear múltiplas transformações.
 
+### Referência rápida da API (45 métodos públicos)
+
+| Categoria | Métodos |
+|---|---|
+| **Inicialização** | `__construct()`, `from()` |
+| **Filtragem** | `where()`, `whereIn()`, `whereNotIn()`, `whereBetween()`, `whereNull()`, `whereNotNull()` |
+| **Projeção e Unicidade** | `select()`, `distinct()` |
+| **Junções** | `join()`, `innerJoin()`, `leftJoin()`, `rightJoin()`, `fullJoin()` |
+| **Conjuntos** | `unionAll()`, `except()`, `intersect()` |
+| **Agrupamento** | `groupBy()` |
+| **Ordenação** | `orderBy()`, `orderByKey()`, `orderByDescending()` |
+| **Paginação e Fatiamento** | `skip()`, `take()`, `page()`, `chunk()` |
+| **Extração e Indexação** | `toArray()`, `toObject()`, `indexBy()`, `pluck()`, `first()`, `firstOrDefault()`, `last()`, `lastOrDefault()`, `single()`, `singleOrDefault()` |
+| **Verificação e Agregação** | `any()`, `all()`, `count()`, `sum()`, `avg()`, `min()`, `max()` |
+| **Interfaces PHP** | `getIterator()` (`IteratorAggregate`), `jsonSerialize()` (`JsonSerializable`) |
+
 ### Inicialização
 
 ```php
@@ -76,6 +92,8 @@ $data = [
 ];
 
 $linq = LinqPHP::from($data);
+// ou instanciando diretamente:
+$linq = new LinqPHP($data);
 
 ```
 
@@ -104,7 +122,10 @@ $ativos = DB::query("SELECT id, nome, limite_credito, status FROM clientes WHERE
 
 ### `where()` - Filtragem de Dados
 
-Aceita condições estruturadas no formato `['campo', 'operador', $valor]`, arrays de múltiplas condições ou funções anônimas (closures) para filtros avançados.
+Aceita condições estruturadas no formato `['campo', 'operador', $valor]`, tuplas curtas `['campo', $valor]`, mapas associativos `['campo' => $valor]` ou funções anônimas (`closures`).
+
+- **Combinação `AND` (padrão):** um array com múltiplas condições/closures é sempre combinado com **`AND`** (com curto-circuito).
+- **Combinação `OR` e `AND` + `OR`:** use uma closure com `||` (sozinha ou combinada com tuplas no mesmo array `where([...])`).
 
 #### Operadores Suportados
 
@@ -158,16 +179,26 @@ $result = LinqPHP::from($data)
     ->where(['sku', 'startswith', 'PROD-A'], caseSensitive: true)
     ->toArray();
 
-// 5. Usando Closures customizadas para regras dinâmicas
-$result = LinqPHP::from($data)
-    ->where(fn($item) => $item['id'] % 2 !== 0 && !empty($item['email']))
+// 5. Usando Closures para regras dinâmicas, OR e AND + OR na mesma chamada
+$orOnly = LinqPHP::from($data)
+    ->where(fn($item) => $item['status'] === 'active' || $item['age'] >= 30)
     ->toArray();
 
-// 6. Atalhos ergonômicos (tupla curta, mapa associativo e métodos whereIn / whereBetween / whereNull)
+$andComOr = LinqPHP::from($data)
+    ->where([
+        ['age', '>=', 18],
+        fn($item) => $item['status'] === 'active' || $item['city'] === 'London',
+    ])
+    ->toArray();
+
+// 6. Atalhos ergonômicos (tupla curta, mapa associativo e métodos dedicados)
 $result = LinqPHP::from($data)
+    ->where(['status', 'active']) // tupla curta equivalente a ['status', '=', 'active']
     ->where(['status' => 'active', 'city' => 'London'])
     ->whereIn('role', ['admin', 'manager'])
+    ->whereNotIn('status', ['inactive', 'banned'])
     ->whereBetween('age', 18, 40)
+    ->whereNull('deleted_at')
     ->whereNotNull('email')
     ->toArray();
 ```
@@ -256,6 +287,14 @@ $result = LinqPHP::from($users)
 
 $result = LinqPHP::from($users)
     ->leftJoin($courses, ['course_id' => 'id_course'])
+    ->toArray();
+
+$result = LinqPHP::from($users)
+    ->rightJoin($courses, ['course_id' => 'id_course'])
+    ->toArray();
+
+$result = LinqPHP::from($users)
+    ->fullJoin($courses, ['course_id' => 'id_course'])
     ->toArray();
 
 // Joins Múltiplos encadeados (Join Triplo)
@@ -473,17 +512,18 @@ $maiorEstoque   = LinqPHP::from($produtos)->max('estoque');
 $faturamento    = LinqPHP::from($itens)->sum(fn($i) => $i['qtd'] * $i['preco']);
 
 // 5. Operadores complementares (single, singleOrDefault, indexBy, chunk, except, intersect)
-$unico     = LinqPHP::from($data)->single(fn($u) => $u['id'] === 1);
-$mapaPorId = LinqPHP::from($data)->indexBy('id');
-$lotes     = LinqPHP::from($data)->chunk(50);
-$exclusivo = LinqPHP::from($a)->except($b, 'id')->toArray();
-$comuns    = LinqPHP::from($a)->intersect($b, 'id')->toArray();
+$unico          = LinqPHP::from($data)->single(fn($u) => $u['id'] === 1);
+$unicoOuPadrao  = LinqPHP::from($data)->singleOrDefault(fn($u) => $u['id'] === 999, default: null);
+$mapaPorId      = LinqPHP::from($data)->indexBy('id');
+$lotes          = LinqPHP::from($data)->chunk(50);
+$exclusivo      = LinqPHP::from($a)->except($b, 'id')->toArray();
+$comuns         = LinqPHP::from($a)->intersect($b, 'id')->toArray();
 
-// 6. Integração nativa PHP (Countable, IteratorAggregate, JsonSerializable)
+// 6. Integração nativa PHP (Countable, IteratorAggregate::getIterator, JsonSerializable::jsonSerialize)
 $consulta = LinqPHP::from($data)->where(['status', 'active']);
-$total = count($consulta);
-$json  = json_encode($consulta);
-foreach ($consulta as $item) {
+$total    = count($consulta);
+$json     = json_encode($consulta); // aciona $consulta->jsonSerialize()
+foreach ($consulta as $item) {      // aciona $consulta->getIterator()
     // iteração direta sem precisar chamar toArray()
 }
 ```
@@ -536,7 +576,7 @@ composer format:fix
 composer qa
 ```
 
-`composer bench` usa fixtures determinísticas, uma execução de aquecimento e sete amostras por cenário. O relatório exibe os 45 métodos públicos e os 18 workloads compostos em uma tabela: cada linha representa um cenário e cada coluna um tamanho de dataset. Cada célula mostra mediana e desvio absoluto mediano (MAD) em microssegundos. Para salvar os resultados detalhados em JSON:
+`composer bench` usa fixtures determinísticas em múltiplos volumes de linhas (500 até 1.000.000). O relatório exibe todas as operações da API pública (`API::*`) e as suítes compostas em uma tabela: cada linha representa um cenário e cada coluna um tamanho de dataset, exibindo o tempo de execução em milissegundos (`ms`) e o pico de memória alocada (`mb`). Para executar diretamente pelo PHP:
 
 ```bash
 php -d xdebug.mode=off ./benchmarks/run.php --report=benchmarks/results/baseline.json
