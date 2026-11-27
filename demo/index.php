@@ -306,7 +306,7 @@ $cenarios = [
         ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
-            ->join(\$produtos, JoinType::FULL, ['produto_id' => 'id_produto'])
+            ->fullJoin(\$produtos, ['produto_id' => 'id_produto'])
             ->select(['id_venda', 'produto_id', 'nome_produto', 'categoria', 'qtd', 'preco'])
             ->toObject();
         PHP_WRAP,
@@ -327,7 +327,7 @@ $cenarios = [
         ],
         'codigo' => <<<PHP_WRAP
         \$linq = LinqPHP::from(\$vendas)
-            ->join(\$clientes, JoinType::RIGHT, ['cliente_id' => 'id_cliente'])
+            ->rightJoin(\$clientes, ['cliente_id' => 'id_cliente'])
             ->select(['id_cliente', 'nome_cliente', 'cidade', 'uf', 'id_venda', 'status'])
             ->toObject();
         PHP_WRAP,
@@ -739,15 +739,51 @@ $cenarios = [
         'codigo' => <<<PHP_WRAP
         \$vips    = LinqPHP::from(\$clientes)->where(['vip' => true]);
         \$unicoBa = \$vips->single(fn(\$c) => \$c['uf'] === 'BA');
+        \$unicoAc = \$vips->singleOrDefault(fn(\$c) => \$c['uf'] === 'AC', default: ['nome_cliente' => 'Nenhum VIP no AC']);
         \$porId   = \$vips->indexBy('id_cliente');
         \$lotes   = \$vips->chunk(2);
 
         \$resultado = [
             ['Recurso' => 'Countable — count(\$vips)',              'Resultado' => count(\$vips) . ' clientes VIP'],
             ['Recurso' => 'single() — único VIP da BA',            'Resultado' => \$unicoBa['nome_cliente']],
+            ['Recurso' => 'singleOrDefault() — VIP do AC',         'Resultado' => \$unicoAc['nome_cliente']],
             ['Recurso' => 'indexBy("id_cliente") — chave #3',      'Resultado' => \$porId[3]['nome_cliente']],
             ['Recurso' => 'chunk(2) — lotes gerados',              'Resultado' => count(\$lotes) . ' lotes'],
             ['Recurso' => 'JsonSerializable — json_encode(\$vips)', 'Resultado' => strlen((string)json_encode(\$vips)) . ' bytes JSON'],
+        ];
+        PHP_WRAP,
+    ],
+
+    'where_or_leftjoin_null' => [
+        'titulo' => 'Filtros OR/AND, whereIn, whereNull e LeftJoin',
+        'tag'    => 'OR & LEFT JOIN',
+        'cor'    => 'primary',
+        'desc'   => 'Demonstra leftJoin(), whereNull() para localizar vendas órfãs, whereIn(), tupla curta ["campo", $valor] e combinação AND + OR na mesma chamada where().',
+        'guia'   => [
+            'faz' => 'Combina junção à esquerda com filtros dedicados (whereIn, whereNull) e predicado OR misturado com tuplas AND dentro de where([...]).',
+            'quando' => [
+                'Use leftJoin() + whereNull() para auditar registros sem correspondência na tabela relacionada.',
+                'Use closure com || dentro de where([...]) quando precisar misturar AND e OR na mesma chamada.',
+            ],
+            'resultado' => 'Resumo quantitativo das vendas órfãs, filtradas por lista, por tupla curta e por combinação AND + OR.',
+        ],
+        'codigo' => <<<PHP_WRAP
+        \$comProdutos = LinqPHP::from(\$vendas)->leftJoin(\$produtos, ['produto_id' => 'id_produto'])->toArray();
+        \$orfas       = LinqPHP::from(\$comProdutos)->whereNull('nome_produto')->count();
+        \$emAberto    = LinqPHP::from(\$vendas)->whereIn('status', ['concluido', 'pendente'])->count();
+        \$tuplaCurta  = LinqPHP::from(\$vendas)->where(['status', 'concluido'])->count();
+        \$andComOr    = LinqPHP::from(\$comProdutos)
+            ->where([
+                ['qtd', '>=', 1],
+                fn(\$r) => \$r['status'] === 'concluido' || \$r['nome_produto'] === null,
+            ])
+            ->count();
+
+        \$resultado = [
+            ['Operação' => 'leftJoin() + whereNull("nome_produto")', 'Qtd' => \$orfas],
+            ['Operação' => 'whereIn("status", ["concluido", "pendente"])', 'Qtd' => \$emAberto],
+            ['Operação' => 'where(["status", "concluido"]) (tupla curta)', 'Qtd' => \$tuplaCurta],
+            ['Operação' => 'where([AND, closure OR])', 'Qtd' => \$andComOr],
         ];
         PHP_WRAP,
     ],
