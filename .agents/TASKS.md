@@ -1,7 +1,7 @@
 # Tarefas do Projeto: LinqPHP
 
 > **Meta:** Elevar performance e confiabilidade do core com contratos explícitos e benchmarks reproduzíveis\
-> **Status:** planejado | **Progresso:** 63/69 (91%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-26
+> **Status:** planejado | **Progresso:** 64/69 (92%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-26
 
 ## Em progresso
 
@@ -27,12 +27,6 @@
 
 ### Média Prioridade
 
-- [ ] **T-064 · P2 · Tornar benchmarks determinísticos e repetíveis**
-  - Origem: `spec 001 / T-01`
-  - Dependências: nenhuma
-  - Referências: [Spec 001](../docs/specs/001-contrato-estrito-agregacoes.md), [run.php](../benchmarks/run.php), [BenchmarkRunner.php](../benchmarks/BenchmarkRunner.php), [DataFactory.php](../benchmarks/Data/DataFactory.php)
-  - Critérios de aceite: workload e dados são reproduzíveis; benchmark cobre os 45 métodos inventariados nos tamanhos representativos com amostras repetidas; baseline é medido antes de mudanças no core e reportado por cenário, com metadados de execução e sem agregação ponderada sem pesos justificados.
-
 - [ ] **T-067 · P2 · Validar testes, análise estática e benchmarks nos dois modos**
   - Origem: `spec 001 / T-04`
   - Dependências: T-064, T-066
@@ -54,6 +48,10 @@
   - Critérios de aceite: resultados e lacunas remanescentes são resumidos com evidências; recomenda-se explicitamente encerrar o ciclo ou avançar para auditoria ampliada/redesenho, sem iniciar escopo adicional sem decisão do usuário.
 
 ## Concluídas recentemente
+
+- [x] **T-064 · P2 · Tornar benchmarks determinísticos e repetíveis** (2026-11-26)
+  - Arquivos: [benchmarks/BenchmarkRunner.php](../benchmarks/BenchmarkRunner.php), [benchmarks/Data/DataFactory.php](../benchmarks/Data/DataFactory.php), [benchmarks/BenchPerformance.php](../benchmarks/BenchPerformance.php), [benchmarks/PublicApiBenchmarkCatalog.php](../benchmarks/PublicApiBenchmarkCatalog.php), [benchmarks/results/strict-aggregations-baseline.json](../benchmarks/results/strict-aggregations-baseline.json), [README.md](../README.md)
+  - Evidência: Fixtures determinísticas nos dois runners; casos individuais para os 45 métodos públicos e manutenção dos 18 workloads; cada cenário mede uma execução de aquecimento e 7 amostras, reportando mediana, MAD e metadados. Baseline registrado para 63 cenários em 6 tamanhos (378 medições), com Xdebug e OPcache CLI desligados. `composer test` (253 testes, 1.057 asserções), `composer format`, `composer lint` e `composer perform` passaram. `composer check` ainda encontra sugestões Rector preexistentes em `demo/index.php`, `demo/db_fallback.php` e `src/LinqPHP.php`, que não foram alterados.
 
 - [x] **T-063 · P2 · Otimização profunda de loops quentes em `select`, `groupBy`, `join` e `where`** (2026-11-24)
   - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php)
