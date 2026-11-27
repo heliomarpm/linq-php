@@ -44,7 +44,7 @@ Se os dados ainda estão no banco, mantenha no SQL os filtros e operações que 
 
 ### Benchmark
 
-<img src="./bench-v2.0.0.png" alt="Benchmark" width="100%" />
+<img src="./bench-v2.4.0.png" alt="Benchmark" width="100%" />
 
 ## Requisitos
 

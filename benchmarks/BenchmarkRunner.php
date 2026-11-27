@@ -211,7 +211,7 @@ class BenchmarkRunner
             $resultStr = sprintf('%6.1fms / %5.2fmb ', $timeMs, $memory);
 
             // Se a string final for menor que a largura da coluna, preenche com espaços extras para alinhar
-            $resultStr = str_pad($resultStr, self::COL_WIDTH, ' ', STR_PAD_RIGHT);
+            $resultStr = str_pad($resultStr, self::COL_WIDTH, ' ', STR_PAD_LEFT);
 
             $color = $this->getColorForTime($time);
 

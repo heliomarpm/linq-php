@@ -67,7 +67,7 @@ $suites = [
     new Suites\CombinedBench(),
 ];
 
-$sizes = [1_000, 10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000];
+$sizes = [1_000, 10_000, 100_000, 250_000, 500_000, 1_000_000];
 $runner->run($suites, $sizes);
 
 // $options = getopt('', ['report:']);
