@@ -603,7 +603,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             $key = $cond[0];
             $operator = $cond[1];
             $value = $cond[2];
-            $needsLower = (bool) $cond[3];
+            $needsLower = (bool)$cond[3];
 
             $filtered = [];
             if (!$needsLower) {
@@ -963,8 +963,10 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                         throw new InvalidArgumentException("Missing field '{$sumField}' in groupBy aggregation.");
                     }
                     $num = 0;
+                } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                    $num = $v + 0;
                 } else {
-                    $num = $this->normalizeNumericAggregationValue($v, $strict, 'groupBy sum', $sumField) ?? 0;
+                    throw new InvalidArgumentException("Invalid non-numeric value in groupBy sum for field '{$sumField}'.");
                 }
 
                 $val = $item[$groupField] ?? null;
@@ -973,7 +975,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 if (isset($groups[$gk])) {
                     $groups[$gk][$outField] += $num;
                 } else {
-                    $groups[$gk] = [$groupField => $val, $outField => (float) $num];
+                    $groups[$gk] = [$groupField => $val, $outField => (float)$num];
                 }
             }
 
@@ -989,73 +991,6 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
         $this->data = $this->accumulateCustomGroups($groupingFields, $specs, $template, $strict);
         return $this;
-    }
-
-    /**
-     * @param array<string, string|array<int|string, string>> $aggregations
-     * @return array{0: list<array{0:int,1:string,2:string}>, 1: array<string,mixed>}
-     */
-    private function compileAggregations(array $aggregations): array
-    {
-        $opMap = [
-            'sum' => self::AGG_SUM,
-            'count' => self::AGG_COUNT,
-            'max' => self::AGG_MAX,
-            'min' => self::AGG_MIN,
-            'avg' => self::AGG_AVG,
-        ];
-
-        $unaliased = [];
-        foreach ($aggregations as $operation => $fields) {
-            if (!isset($opMap[strtolower((string) $operation)])) {
-                throw new InvalidArgumentException("Unsupported aggregation operation: {$operation}");
-            }
-            if (is_string($fields)) {
-                $unaliased[$fields] = ($unaliased[$fields] ?? 0) + 1;
-            } elseif (is_array($fields)) {
-                foreach ($fields as $key => $fieldOrAlias) {
-                    if (is_int($key)) {
-                        $unaliased[$fieldOrAlias] = ($unaliased[$fieldOrAlias] ?? 0) + 1;
-                    }
-                }
-            }
-        }
-
-        $specs = [];
-        $template = [];
-
-        foreach ($aggregations as $operation => $fields) {
-            if (is_string($fields)) {
-                $fields = [$fields];
-            } elseif (!is_array($fields)) {
-                continue;
-            }
-            $op = strtolower((string) $operation);
-
-            foreach ($fields as $key => $fieldOrAlias) {
-                if (is_int($key)) {
-                    $field = $fieldOrAlias;
-                    $out = ($unaliased[$field] ?? 0) > 1 ? "{$field}_({$op})" : $field;
-                } else {
-                    $field = (string) $key;
-                    $out = $fieldOrAlias;
-                }
-
-                $opCode = $opMap[$op];
-                if ($opCode === self::AGG_COUNT && $field === '*') {
-                    $opCode = self::AGG_COUNT_ALL;
-                }
-
-                $specs[] = [$opCode, $field, $out];
-                $template[$out] = match ($opCode) {
-                    self::AGG_SUM => 0.0,
-                    self::AGG_COUNT, self::AGG_COUNT_ALL, self::AGG_AVG => 0,
-                    default => null,
-                };
-            }
-        }
-
-        return [$specs, $template];
     }
 
     /**
@@ -1224,7 +1159,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 if (is_int($origKey)) {
                     $mapping[$aliasOrField] = $aliasOrField;
                 } else {
-                    $mapping[(string) $origKey] = $aliasOrField;
+                    $mapping[(string)$origKey] = $aliasOrField;
                 }
             }
 
@@ -1318,7 +1253,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 ];
                 $requiredSourceFields[] = $field;
             } else {
-                $source = (string) $origKey;
+                $source = (string)$origKey;
                 $plan[] = [
                     'type' => 'field',
                     'source' => $source,
@@ -1650,7 +1585,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return $this;
         }
 
-        $field = (string) $key;
+        $field = (string)$key;
         $data = array_column($this->data, $field);
 
         if ($data === []) {
@@ -1763,24 +1698,24 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 if (is_bool($direction)) {
                     $sort = $direction ? SORT_DESC : SORT_ASC;
                 } else {
-                    $sort = strtolower((string) $direction) === 'desc' ? SORT_DESC : SORT_ASC;
+                    $sort = strtolower((string)$direction) === 'desc' ? SORT_DESC : SORT_ASC;
                 }
             } elseif (is_numeric($key)) {
-                $field = (string) $value;
+                $field = (string)$value;
                 $sort = SORT_ASC;
             } else {
-                $field = (string) $key;
+                $field = (string)$key;
                 if (is_bool($value)) {
                     $sort = $value ? SORT_DESC : SORT_ASC;
                 } else {
-                    $sort = strtolower((string) $value) === 'desc' ? SORT_DESC : SORT_ASC;
+                    $sort = strtolower((string)$value) === 'desc' ? SORT_DESC : SORT_ASC;
                 }
             }
 
             if ($callable !== null) {
                 $column = $this->extractOrderByColumn($callable);
             } else {
-                $column = array_column($this->data, (string) $field);
+                $column = array_column($this->data, (string)$field);
                 if ($column === []) {
                     throw new InvalidArgumentException('This field does not exist for sorting.');
                 }
@@ -1871,7 +1806,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             if ($isCallable) {
                 $key = $keySelector($item);
             } else {
-                $col = (string) $keySelector;
+                $col = (string)$keySelector;
                 if (!array_key_exists($col, $item)) {
                     throw new InvalidArgumentException("Index key '{$col}' does not exist in item.");
                 }
@@ -2326,21 +2261,27 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 $v = $field($item);
                 if (is_int($v) || is_float($v)) {
                     $total += $v;
+                } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                    $total += $v + 0;
                 } elseif ($v !== null) {
-                    $total += $this->normalizeNumericAggregationValue($v, $strict, 'sum', 'closure') ?? 0;
+                    throw new InvalidArgumentException('Invalid non-numeric value in sum.');
                 }
             }
             $name = 'closure';
         } else {
-            $name = (string) $field;
+            $name = (string)$field;
             foreach ($this->data as $item) {
                 $v = $item[$name] ?? null;
                 if (is_int($v) || is_float($v)) {
                     $total += $v;
-                } elseif ($v !== null) {
-                    $total += $this->normalizeNumericAggregationValue($v, $strict, 'sum', $name) ?? 0;
-                } elseif (!array_key_exists($name, $item)) {
-                    throw new InvalidArgumentException("Missing field '{$name}' in sum aggregation.");
+                } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                    $total += $v + 0;
+                } elseif ($v === null) {
+                    if (!array_key_exists($name, $item)) {
+                        throw new InvalidArgumentException("Missing field '{$name}' in sum aggregation.");
+                    }
+                } else {
+                    throw new InvalidArgumentException("Invalid non-numeric value in sum for field '{$name}'.");
                 }
             }
         }
@@ -2380,24 +2321,30 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 if (is_int($v) || is_float($v)) {
                     $total += $v;
                     $n++;
-                } elseif ($v !== null) {
-                    $total += $this->normalizeNumericAggregationValue($v, $strict, 'avg', 'closure') ?? 0;
+                } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                    $total += $v + 0;
                     $n++;
+                } elseif ($v !== null) {
+                    throw new InvalidArgumentException('Invalid non-numeric value in avg.');
                 }
             }
             $name = 'closure';
         } else {
-            $name = (string) $field;
+            $name = (string)$field;
             foreach ($this->data as $item) {
                 $v = $item[$name] ?? null;
                 if (is_int($v) || is_float($v)) {
                     $total += $v;
                     $n++;
-                } elseif ($v !== null) {
-                    $total += $this->normalizeNumericAggregationValue($v, $strict, 'avg', $name) ?? 0;
+                } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                    $total += $v + 0;
                     $n++;
-                } elseif (!array_key_exists($name, $item)) {
-                    throw new InvalidArgumentException("Missing field '{$name}' in avg aggregation.");
+                } elseif ($v === null) {
+                    if (!array_key_exists($name, $item)) {
+                        throw new InvalidArgumentException("Missing field '{$name}' in avg aggregation.");
+                    }
+                } else {
+                    throw new InvalidArgumentException("Invalid non-numeric value in avg for field '{$name}'.");
                 }
             }
         }
@@ -2406,7 +2353,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             throw new InvalidArgumentException("avg field '{$name}' produced a non-finite result.");
         }
 
-        return $n > 0 ? (float) ($total / $n) : null;
+        return $n > 0 ? (float)($total / $n) : null;
     }
 
     /**
@@ -2439,7 +2386,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return $min;
         }
 
-        $name = (string) $field;
+        $name = (string)$field;
         foreach ($this->data as $item) {
             $v = $item[$name] ?? null;
             if ($v === null) {
@@ -2486,7 +2433,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return $max;
         }
 
-        $name = (string) $field;
+        $name = (string)$field;
         foreach ($this->data as $item) {
             $v = $item[$name] ?? null;
             if ($v === null) {
@@ -2525,6 +2472,73 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         }
 
         return $data;
+    }
+
+    /**
+     * @param array<string, string|array<int|string, string>> $aggregations
+     * @return array{0: list<array{0:int,1:string,2:string}>, 1: array<string,mixed>}
+     */
+    private function compileAggregations(array $aggregations): array
+    {
+        $opMap = [
+            'sum' => self::AGG_SUM,
+            'count' => self::AGG_COUNT,
+            'max' => self::AGG_MAX,
+            'min' => self::AGG_MIN,
+            'avg' => self::AGG_AVG,
+        ];
+
+        $unaliased = [];
+        foreach ($aggregations as $operation => $fields) {
+            if (!isset($opMap[strtolower((string)$operation)])) {
+                throw new InvalidArgumentException("Unsupported aggregation operation: {$operation}");
+            }
+            if (is_string($fields)) {
+                $unaliased[$fields] = ($unaliased[$fields] ?? 0) + 1;
+            } elseif (is_array($fields)) {
+                foreach ($fields as $key => $fieldOrAlias) {
+                    if (is_int($key)) {
+                        $unaliased[$fieldOrAlias] = ($unaliased[$fieldOrAlias] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+
+        $specs = [];
+        $template = [];
+
+        foreach ($aggregations as $operation => $fields) {
+            if (is_string($fields)) {
+                $fields = [$fields];
+            } elseif (!is_array($fields)) {
+                continue;
+            }
+            $op = strtolower((string)$operation);
+
+            foreach ($fields as $key => $fieldOrAlias) {
+                if (is_int($key)) {
+                    $field = $fieldOrAlias;
+                    $out = ($unaliased[$field] ?? 0) > 1 ? "{$field}_({$op})" : $field;
+                } else {
+                    $field = (string)$key;
+                    $out = $fieldOrAlias;
+                }
+
+                $opCode = $opMap[$op];
+                if ($opCode === self::AGG_COUNT && $field === '*') {
+                    $opCode = self::AGG_COUNT_ALL;
+                }
+
+                $specs[] = [$opCode, $field, $out];
+                $template[$out] = match ($opCode) {
+                    self::AGG_SUM => 0.0,
+                    self::AGG_COUNT, self::AGG_COUNT_ALL, self::AGG_AVG => 0,
+                    default => null,
+                };
+            }
+        }
+
+        return [$specs, $template];
     }
 
     /**
@@ -2580,7 +2594,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         }
 
         if (is_float($value)) {
-            return (string) $value;
+            return (string)$value;
         }
 
         return serialize($value);
@@ -2611,7 +2625,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     private function buildCompositeKey(array $item, array $fields): string
     {
         if (count($fields) === 1) {
-            return (string) $this->encodeHashKey($item[$fields[0]] ?? null);
+            return (string)$this->encodeHashKey($item[$fields[0]] ?? null);
         }
 
         $keyParts = [];
@@ -2620,7 +2634,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             if (is_string($val)) {
                 $keyParts[] = $val;
             } elseif (is_int($val) || is_float($val)) {
-                $keyParts[] = (string) $val;
+                $keyParts[] = (string)$val;
             } elseif ($val === null) {
                 $keyParts[] = "\1N";
             } elseif ($val === false) {
@@ -2649,7 +2663,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             if (is_string($val)) {
                 $keyParts[] = $val;
             } elseif (is_int($val) || is_float($val)) {
-                $keyParts[] = (string) $val;
+                $keyParts[] = (string)$val;
             } elseif ($val === false) {
                 $keyParts[] = "\1F";
             } else {
@@ -2687,7 +2701,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             // Mapa associativo ergonômico: ['status' => 'concluido', 'vip' => true]
             $mapped = [];
             foreach ($conditions as $field => $val) {
-                $mapped[] = [(string) $field, '=', $val];
+                $mapped[] = [(string)$field, '=', $val];
             }
             $conditions = $mapped;
         } else {
@@ -2725,7 +2739,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             }
 
             $val = $cond[2];
-            $operator = strtolower(trim((string) $cond[1]));
+            $operator = strtolower(trim((string)$cond[1]));
 
             if ($operator === 'between' || $operator === 'not between') {
                 if (!is_array($val) || count($val) !== 2 || !array_key_exists(0, $val) || !array_key_exists(1, $val)) {
@@ -2798,7 +2812,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 $key = $condition[0];
                 $operator = $condition[1];
                 $value = $condition[2];
-                $needsLower = (bool) ($condition[3] ?? false);
+                $needsLower = (bool)($condition[3] ?? false);
 
                 $itemValue = $item[$key] ?? null;
                 if ($needsLower && is_string($itemValue)) {
@@ -2984,26 +2998,6 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         return array_values($groups);
     }
 
-    private function normalizeNumericAggregationValue(
-        mixed $value,
-        bool $strict,
-        string $operation,
-        ?string $field = null
-    ): int|float|null {
-        if ($value === null) {
-            return null;
-        }
-        if (is_int($value) || is_float($value)) {
-            return $value;
-        }
-        if (!$strict && is_string($value) && is_numeric($value)) {
-            return $value + 0;
-        }
-
-        $target = $field !== null ? " for field '{$field}'" : '';
-        throw new InvalidArgumentException("Invalid non-numeric value in {$operation}{$target}.");
-    }
-
     /**
      * Executa o agrupamento com agregações compiladas, em uma única passada.
      *
@@ -3019,6 +3013,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         bool $strict
     ): array {
         $groups = [];
+        /** @var array<array-key, array<string, int>> $avgCount */
         $avgCount = [];
         $sumOuts = [];
         $avgOuts = [];
@@ -3031,6 +3026,9 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             }
         }
 
+        $hasAvg = $avgOuts !== [];
+        $avgCountTemplate = $hasAvg ? array_fill_keys($avgOuts, 0) : [];
+
         $fieldCount = count($groupingFields);
         $single = $groupingFields[0] ?? null;
 
@@ -3041,11 +3039,17 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
                 if (!isset($groups[$gk])) {
                     $groups[$gk] = array_replace([$single => $val], $template);
+                    if ($hasAvg) {
+                        $avgCount[$gk] = $avgCountTemplate;
+                    }
                 }
             } elseif ($fieldCount === 0) {
                 $gk = 0;
                 if (!isset($groups[0])) {
                     $groups[0] = $template;
+                    if ($hasAvg) {
+                        $avgCount[0] = $avgCountTemplate;
+                    }
                 }
             } else {
                 $gk = $this->buildCompositeKey($item, $groupingFields);
@@ -3055,6 +3059,9 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                         $header[$f] = $item[$f] ?? null;
                     }
                     $groups[$gk] = array_replace($header, $template);
+                    if ($hasAvg) {
+                        $avgCount[$gk] = $avgCountTemplate;
+                    }
                 }
             }
 
@@ -3075,8 +3082,10 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 if ($op === self::AGG_SUM) {
                     if (is_int($v) || is_float($v)) {
                         $row[$out] += $v;
+                    } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                        $row[$out] += $v + 0;
                     } elseif ($v !== null) {
-                        $row[$out] += $this->normalizeNumericAggregationValue($v, $strict, 'groupBy sum', $field) ?? 0;
+                        throw new InvalidArgumentException("Invalid non-numeric value in groupBy sum for field '{$field}'.");
                     }
                 } elseif ($op === self::AGG_COUNT) {
                     // Semântica SQL: COUNT(campo) ignora null
@@ -3092,17 +3101,21 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                         $row[$out] = $v;
                     }
                 } elseif ($v !== null) { // AGG_AVG
-                    $row[$out] += is_int($v) || is_float($v)
-                        ? $v
-                        : ($this->normalizeNumericAggregationValue($v, $strict, 'groupBy avg', $field) ?? 0);
-                    $avgCount[$out][$gk] = ($avgCount[$out][$gk] ?? 0) + 1;
+                    if (is_int($v) || is_float($v)) {
+                        $row[$out] += $v;
+                    } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                        $row[$out] += $v + 0;
+                    } else {
+                        throw new InvalidArgumentException("Invalid non-numeric value in groupBy avg for field '{$field}'.");
+                    }
+                    $avgCount[$gk][$out]++;
                 }
             }
         }
         unset($row);
 
         // 3) Finalização: valida overflow dos totais e resolve as médias
-        if ($sumOuts !== [] || $avgOuts !== []) {
+        if ($sumOuts !== [] || $hasAvg) {
             foreach ($groups as $gk => &$g) {
                 foreach ($sumOuts as $out) {
                     if (!is_finite($g[$out])) {
@@ -3110,7 +3123,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                     }
                 }
                 foreach ($avgOuts as $out) {
-                    $c = $avgCount[$out][$gk] ?? 0;
+                    $c = $avgCount[$gk][$out];
                     if ($c === 0) {
                         $g[$out] = null;
                         continue;
@@ -3119,7 +3132,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                     if (!is_finite($avg)) {
                         throw new InvalidArgumentException("groupBy avg field '{$out}' produced a non-finite result.");
                     }
-                    $g[$out] = (float) $avg;
+                    $g[$out] = (float)$avg;
                 }
             }
             unset($g);

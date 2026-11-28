@@ -389,4 +389,41 @@ class ScalarAggregationsTest extends TestCase
         $this->assertSame(250, LinqPHP::from($data)->max('max'));
         $this->assertSame(17.5, LinqPHP::from($data)->avg('count'));
     }
+
+    public function testSumAndAvgRejectNumericStringOverflowInPermissiveMode(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        LinqPHP::from([['val' => '1e999']])->sum('val');
+    }
+
+    public function testAvgRejectsNumericStringOverflowInPermissiveMode(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        LinqPHP::from([['val' => '1e999']])->avg('val');
+    }
+
+    #[DataProvider('strictModes')]
+    public function testSumAndAvgRejectCancellingInfinitiesInBothModes(bool $strict): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        LinqPHP::from([['val' => INF], ['val' => -INF]])->sum('val', strict: $strict);
+    }
+
+    public function testGroupByNumericStringsWithSumAndAvgInPermissiveAndStrictModes(): void
+    {
+        $data = [
+            ['g' => 'A', 'v' => '10.5'],
+            ['g' => 'A', 'v' => '4.5'],
+        ];
+
+        $result = LinqPHP::from($data)
+            ->groupBy('g', ['sum' => ['v' => 'total'], 'avg' => ['v' => 'media']])
+            ->toArray();
+
+        $this->assertSame(15.0, $result[0]['total']);
+        $this->assertSame(7.5, $result[0]['media']);
+
+        $this->expectException(InvalidArgumentException::class);
+        LinqPHP::from($data)->groupBy('g', ['sum' => ['v' => 'total']], strict: true);
+    }
 }
