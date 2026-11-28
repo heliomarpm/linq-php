@@ -1,7 +1,7 @@
 # Tarefas do Projeto: LinqPHP
 
 > **Meta:** Elevar performance e confiabilidade do core com contratos explícitos e benchmarks reproduzíveis\
-> **Status:** planejado | **Progresso:** 64/69 (92%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-26
+> **Status:** em andamento | **Progresso:** 66/70 (94%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-27
 
 ## Em progresso
 
@@ -10,20 +10,6 @@
 (nenhuma)
 
 ## Backlog
-
-### Alta Prioridade
-
-- [ ] **T-065 · P1 · Caracterizar comportamento legado e contrato estrito das agregações**
-  - Origem: `spec 001 / T-02`
-  - Dependências: nenhuma
-  - Referências: [Spec 001](../docs/specs/001-contrato-estrito-agregacoes.md), [ScalarAggregationsTest.php](../tests/Unit/ScalarAggregationsTest.php), [GroupByTest.php](../tests/Unit/GroupByTest.php)
-  - Critérios de aceite: testes comprovam que strings numéricas só são aceitas no modo permissivo; `sum(null)` contribui zero e `avg()` descarta `null` nos dois modos; chaves ausentes, valores não numéricos e `NAN`/infinitos falham; `min`/`max` e `groupBy` falham para campos ausentes; `groupBy` aplica `strict` apenas a `sum`/`avg` explícitos e preserva o caminho automático; `count()` escalar e `select` mantêm seus contratos; closures, coleções vazias e todos os critérios CA são cobertos.
-
-- [ ] **T-066 · P1 · Implementar modo estrito nas agregações numéricas**
-  - Origem: `spec 001 / T-03`
-  - Dependências: T-065
-  - Referências: [Spec 001](../docs/specs/001-contrato-estrito-agregacoes.md), [LinqPHP.php](../src/LinqPHP.php)
-  - Critérios de aceite: `strict` é acrescentado ao fim de `sum`, `avg` e `groupBy` apenas; em ambos os modos, chaves ausentes, valores não numéricos e `NAN`/infinitos falham; modo permissivo aceita `is_numeric()` e estrito aceita só `int`/`float` finitos; `null` soma zero em `sum` e é descartado em `avg`; em `groupBy`, `strict` afeta apenas `sum`/`avg` explicitamente configurados, sem alterar o caminho automático; `min`/`max` não recebem `strict` e falham para chaves ausentes; `count()` escalar permanece inalterado e `groupBy` falha para chaves ausentes em todas as agregações.
 
 ### Média Prioridade
 
@@ -47,7 +33,21 @@
   - Referências: [Spec 001](../docs/specs/001-contrato-estrito-agregacoes.md), [ADR-005](../docs/adr/ADR-005.md)
   - Critérios de aceite: resultados e lacunas remanescentes são resumidos com evidências; recomenda-se explicitamente encerrar o ciclo ou avançar para auditoria ampliada/redesenho, sem iniciar escopo adicional sem decisão do usuário.
 
+- [ ] **T-070 · P3 · Avaliar subida de nível do PHPStan acima do nível 8**
+  - Origem: `manual`
+  - Dependências: nenhuma
+  - Referências: [phpstan.neon](../phpstan.neon), [LinqPHP.php](../src/LinqPHP.php), [composer.json](../composer.json)
+  - Critérios de aceite: avaliar a elevação de `level` em `phpstan.neon` (atual `8`, `paths: [src]`, `treatPhpDocTypesAsCertain: false`) para nível `9` e `max`/`10`, inventariando erros por categoria (ex.: operações sobre `mixed`); decidir com evidência entre aplicar a subida agora ou adiar sem quebrar assinaturas públicas; se aplicada, `composer lint`, `composer test` e `composer format` passam com 0 erros.
+
 ## Concluídas recentemente
+
+- [x] **T-066 · P1 · Implementar modo estrito nas agregações numéricas** (2026-11-27)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php)
+  - Evidência: Adicionado `bool $strict = false` ao final de `sum()`, `avg()` e `groupBy()` apenas; implementada validação de chaves ausentes (preservando `count(['*' => ...])`), valores não numéricos e floats não finitos via `normalizeNumericAggregationValue()` em ambos os modos; `sum()` trata `null` como zero e `avg()` descarta `null` do numerador e divisor; `min()` e `max()` rejeitam chaves ausentes sem receber `strict`. Validado com `composer format` (Pint), `composer lint` (PHPStan nível 8, 0 erros) e `composer test` (332 testes, 1.358 asserções).
+
+- [x] **T-065 · P1 · Caracterizar comportamento legado e contrato estrito das agregações** (2026-11-27)
+  - Arquivos: [tests/Unit/ScalarAggregationsTest.php](../tests/Unit/ScalarAggregationsTest.php), [tests/Unit/GroupByTest.php](../tests/Unit/GroupByTest.php)
+  - Evidência: Testes caracterizando modo permissivo vs. `strict: true`, semântica de `null` em `sum`/`avg`/`groupBy`, rejeição de chaves ausentes, `NAN`/infinitos e strings não numéricas, preservação de `min`/`max` para `null` presentes e `count()` escalar/automático do `groupBy()` aprovados na suíte completa (332 testes, 1.358 asserções).
 
 - [x] **T-064 · P2 · Tornar benchmarks determinísticos e repetíveis** (2026-11-26)
   - Arquivos: [benchmarks/BenchmarkRunner.php](../benchmarks/BenchmarkRunner.php), [benchmarks/Data/DataFactory.php](../benchmarks/Data/DataFactory.php), [benchmarks/BenchPerformance.php](../benchmarks/BenchPerformance.php), [benchmarks/PublicApiBenchmarkCatalog.php](../benchmarks/PublicApiBenchmarkCatalog.php), [benchmarks/results/strict-aggregations-baseline.json](../benchmarks/results/strict-aggregations-baseline.json), [README.md](../README.md)
