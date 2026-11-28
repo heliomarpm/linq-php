@@ -648,7 +648,7 @@ composer qa
 `composer bench` usa fixtures determinísticas em múltiplos volumes de linhas (500 até 1.000.000). O relatório exibe todas as operações da API pública (`API::*`) e as suítes compostas em uma tabela: cada linha representa um cenário e cada coluna um tamanho de dataset, exibindo o tempo de execução em milissegundos (`ms`) e o pico de memória alocada (`mb`). Para executar diretamente pelo PHP:
 
 ```bash
-php -d xdebug.mode=off ./benchmarks/run.php --report=benchmarks/results/baseline.json
+php -d xdebug.mode=off ./benchmarks/run.php
 ```
 
 O benchmark customizado desativa o Xdebug para reduzir a interferência na medição. `composer perform` não altera essa configuração; se o Xdebug estiver ativo, desative-o no ambiente antes de executar o PHPBench:
