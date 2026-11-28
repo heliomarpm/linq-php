@@ -1,7 +1,7 @@
 # Tarefas do Projeto: LinqPHP
 
 > **Meta:** Elevar performance e confiabilidade do core com contratos explícitos e benchmarks reproduzíveis\
-> **Status:** em andamento | **Progresso:** 67/70 (95%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-28
+> **Status:** em andamento | **Progresso:** 69/70 (98%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-28
 
 ## Em progresso
 
@@ -11,21 +11,7 @@
 
 ## Backlog
 
-### Média Prioridade
-
-- [ ] **T-068 · P2 · Otimizar isoladamente gargalos confirmados por benchmark**
-  - Origem: `spec 001 / T-05`
-  - Dependências: T-067
-  - Referências: [Spec 001](../docs/specs/001-contrato-estrito-agregacoes.md), [LinqPHP.php](../src/LinqPHP.php), [benchmarks/](../benchmarks)
-  - Critérios de aceite: cada otimização corresponde a um gargalo representativo comprovado, tem teste de regressão e comparação antes/depois; se nenhuma otimização for justificada, registra-se a evidência e não se altera o core; validações funcionais e benchmarks são repetidos.
-
 ### Baixa Prioridade
-
-- [ ] **T-069 · P3 · Avaliar necessidade de auditoria ampliada ou redesenho**
-  - Origem: `spec 001 / T-06`
-  - Dependências: T-067, T-068
-  - Referências: [Spec 001](../docs/specs/001-contrato-estrito-agregacoes.md), [ADR-005](../docs/adr/ADR-005.md)
-  - Critérios de aceite: resultados e lacunas remanescentes são resumidos com evidências; recomenda-se explicitamente encerrar o ciclo ou avançar para auditoria ampliada/redesenho, sem iniciar escopo adicional sem decisão do usuário.
 
 - [ ] **T-070 · P3 · Avaliar subida de nível do PHPStan acima do nível 8**
   - Origem: `manual`
@@ -34,6 +20,18 @@
   - Critérios de aceite: avaliar a elevação de `level` em `phpstan.neon` (atual `8`, `paths: [src]`, `treatPhpDocTypesAsCertain: false`) para nível `9` e `max`/`10`, inventariando erros por categoria (ex.: operações sobre `mixed`); decidir com evidência entre aplicar a subida agora ou adiar sem quebrar assinaturas públicas; se aplicada, `composer lint`, `composer test` e `composer format` passam com 0 erros.
 
 ## Concluídas recentemente
+
+- [x] **T-069 · P3 · Avaliar necessidade de auditoria ampliada ou redesenho** (2026-11-28)
+  - Arquivos: [Spec 001](../docs/specs/001-contrato-estrito-agregacoes.md), [ADR-005](../docs/adr/ADR-005.md), [TASKS.md](./TASKS.md)
+  - Evidência: Ciclo da Spec 001 concluído com 100% dos requisitos RF-01..RF-12 e RNF-01..RNF-04 atendidos (`composer format` Pint aprovado, `composer lint` PHPStan nível 8 com 0 erros, `composer test` com 424 testes / 1.512 asserções, PHPBench com 11 subjects sem falhas e `composer bench` até 1M linhas aprovado). Otimizações localizadas da T-068 reduziram em 50,0% o custo de `sum` e 43,4% o de `avg` com strings numéricas, e em 17,1% o `groupBy` multi-op em 100k registros, sem regressão nos caminhos nativos. Lacunas remanescentes ficam restritas ao fora-de-escopo explícito (auditoria de contratos inválidos em outros operadores fora de agregações, e eventual mudança de padrão para `strict: true` apenas em versão major). Recomendação explícita: **encerrar o ciclo da Spec 001**, sem necessidade de redesenho arquitetural nem auditoria ampliada neste momento.
+
+- [x] **T-068 · P2 · Otimizar isoladamente gargalos confirmados por benchmark** (2026-11-28)
+  - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php), [tests/Unit/ScalarAggregationsTest.php](../tests/Unit/ScalarAggregationsTest.php)
+  - Evidência: Inline do fast-path de strings numéricas em `sum()`, `avg()`, `groupBy()` (fast-path 1 chave + `sum`) e `accumulateCustomGroups()` (eliminando `normalizeNumericAggregationValue()`), além de pré-alocação de `$avgCountTemplate` por grupo para eliminar `?? 0` no hot loop de `groupBy(..., ['avg' => ...])`. Adicionados 4 testes de regressão (overflow `'1e999'`, `[INF, -INF]` e strings numéricas em `groupBy`). Comparativo antes/depois em 100k registros (`xdebug.mode=off`, 7 amostras): `sum` com strings numéricas `35.293ms` → `17.631ms` (-50.0%); `avg` com strings numéricas `33.606ms` → `19.033ms` (-43.4%); `groupBy(sum+avg+count)` permissivo `70.546ms` → `58.470ms` (-17.1%) e estrito `64.420ms` → `57.277ms` (-11.1%); `groupBy(sum)` permissivo `22.884ms` → `21.195ms` (-7.4%). `composer format`, `composer lint` (PHPStan nível 8, 0 erros), `composer test` (424 testes, 1.512 asserções), PHPBench (11 subjects, 0 falhas) e `composer bench` (1.000..1.000.000 linhas) aprovados.
+
+- [x] **T-067 · P2 · Validar testes, análise estática e benchmarks nos dois modos** (2026-11-28)
+  - Arquivos: [benchmarks/run.php](../benchmarks/run.php), [benchmarks/BenchPerformance.php](../benchmarks/BenchPerformance.php)
+  - Evidência: `composer format` (Pint), `composer lint` (PHPStan nível 8, 0 erros), `composer test` (419 testes, 1.505 asserções), PHPBench (11 subjects, 0 falhas) e `composer bench` (1.000 a 1.000.000 linhas) aprovados. Equivalência funcional entre `strict: false` e `strict: true` confirmada em todos os tamanhos (`500`..`100.000`).
 
 - [x] **T-066 · P1 · Implementar modo estrito nas agregações numéricas** (2026-11-27)
   - Arquivos: [src/LinqPHP.php](../src/LinqPHP.php)
