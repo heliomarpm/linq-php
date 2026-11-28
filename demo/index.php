@@ -635,6 +635,31 @@ $cenarios = [
         PHP_WRAP,
     ],
 
+    'selecao_campos' => [
+        'titulo' => 'Seleção de Campos (select)',
+        'tag'    => 'SELECT',
+        'cor'    => 'indigo',
+        'desc'   => 'Seleciona os campos de saída e renomeia colunas com aliases, mantendo apenas os dados necessários ao relatório.',
+        'guia'   => [
+            'faz' => 'Select() cria uma projeção com os campos escolhidos e pode renomeá-los usando o formato campo original => alias.',
+            'quando' => [
+                'Reduza uma coleção a apenas as colunas consumidas por uma tabela, API ou exportação.',
+                'Use aliases para apresentar nomes claros sem alterar os dados da coleção original.',
+            ],
+            'resultado' => 'O catálogo de insumos com identificador, nome, preço e estoque apresentados em colunas renomeadas.',
+        ],
+        'codigo' => <<<PHP_WRAP
+        \$linq = LinqPHP::from(\$produtos)
+            ->select([
+                'id_produto'  => 'Código',
+                'nome_produto' => 'Produto',
+                'preco'       => 'Preço',
+                'estoque', // mantém o nome original
+            ])
+            ->toObject();
+        PHP_WRAP,
+    ],
+
     'select_calculado' => [
         'titulo' => 'Projeção Calculada (select com Closures)',
         'tag'    => 'COMPUTED SELECT',
@@ -792,6 +817,39 @@ $cenarios = [
 $cenarioDbPhp = $cenarios['do_banco_ao_relatorio'];
 unset($cenarios['do_banco_ao_relatorio']);
 $cenarios['do_banco_ao_relatorio'] = $cenarioDbPhp;
+
+$cenariosIntermediarios = [
+    'join_triplo',
+    'todas_agregacoes',
+    'totalizador_global',
+    'top_vendas',
+    'page_desc',
+    'paginacao',
+    'ordenacao_multipla',
+    'ordenacao_closure',
+    'full_join',
+    'right_join',
+    'multi_where',
+    'union_outlet',
+    'distinct_uf',
+    'complex_closure',
+    'where_atalhos',
+    'selecao_campos',
+    'select_calculado',
+    'groupby_aliases',
+    'conjuntos_except_intersect',
+    'where_or_leftjoin_null',
+];
+
+$cenariosTerminais = [
+    'primeiro_registro',
+    'primeiro_registro_first',
+    'ultimo_registro',
+    'any_all',
+    'pluck_produtos',
+    'agregacoes_escalares',
+    'single_indexby_chunk',
+];
 
 // Suporte a payload JSON no corpo da requisição (Fetch API / Vue 3)
 $rawInput = file_get_contents('php://input');
@@ -1915,6 +1973,40 @@ PHP,
                 },
             ];
 
+        case 'selecao_campos':
+            return [
+                'codigo' => <<<'PHP'
+$resultado = [];
+foreach ($produtos as $p) {
+    if ($p['categoria'] === 'Insumo') {
+        $resultado[] = [
+            'Código'  => $p['id_produto'],
+            'Produto' => $p['nome_produto'],
+            'Preço'   => $p['preco'],
+            'estoque' => $p['estoque'],
+        ];
+    }
+}
+usort($resultado, static fn(array $a, array $b): int => $b['Preço'] <=> $a['Preço']);
+PHP,
+                'run' => static function () use ($produtos): array {
+                    $resultado = [];
+                    foreach ($produtos as $p) {
+                        if ($p['categoria'] === 'Insumo') {
+                            $resultado[] = [
+                                'Código'  => $p['id_produto'],
+                                'Produto' => $p['nome_produto'],
+                                'Preço'   => $p['preco'],
+                                'estoque' => $p['estoque'],
+                            ];
+                        }
+                    }
+                    usort($resultado, static fn(array $a, array $b): int => $b['Preço'] <=> $a['Preço']);
+
+                    return $resultado;
+                },
+            ];
+
         case 'select_calculado':
             return [
                 'codigo' => <<<'PHP'
@@ -2594,6 +2686,49 @@ if (!function_exists('renderGrid')) {
             background: rgba(0, 0, 0, 0.24);
         }
 
+        .scenario-category {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.75rem;
+        }
+
+        .scenario-category-label {
+            min-width: 8.75rem;
+            padding-top: 0.55rem;
+            color: #a7b0bd;
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+
+        .scenario-category-pills {
+            min-width: 0;
+        }
+
+        .scenario-dbphp {
+            min-width: 18rem;
+            width: fit-content;
+        }
+
+        @media (max-width: 991.98px) {
+            .scenario-dbphp {
+                min-width: 0;
+                width: 100%;
+            }
+        }
+
+        @media (max-width: 575.98px) {
+            .scenario-category {
+                display: block;
+            }
+
+            .scenario-category-label {
+                display: block;
+                padding: 0 0 0.45rem;
+            }
+        }
+
         .data-sources {
             max-height: 84vh;
             overflow-y: auto;
@@ -2787,22 +2922,67 @@ if (!function_exists('renderGrid')) {
                             <?= count($cenarios) ?> cenários disponíveis
                         </span>
                     </div>
-                    <div class="d-flex flex-wrap gap-2 pt-1">
-                        <?php foreach ($cenarios as $key => $cenario): ?>
-                            <a
-                                class="scenario-pill <?= $key === 'do_banco_ao_relatorio' ? 'scenario-pill--dbphp' : '' ?>"
-                                :class="{ 'active': cenarioAtual === '<?= $key ?>' }"
-                                :aria-current="cenarioAtual === '<?= $key ?>' ? 'page' : null"
-                                href="?cenario=<?= $key ?>"
-                                @click.prevent="selecionarCenario('<?= $key ?>')"
-                            >
-                                <?php if ($key === 'do_banco_ao_relatorio'): ?>
-                                    <i class="bi bi-database" aria-hidden="true"></i>
-                                <?php endif; ?>
-                                <span class="badge rounded-pill tag-pill"><?= $cenario['tag'] ?></span>
-                                <span><?= $cenario['titulo'] ?></span>
-                            </a>
-                        <?php endforeach; ?>
+                    <div class="d-flex flex-column gap-2 pt-1">
+                            <div class="scenario-category">
+                                <span class="scenario-category-label">
+                                    <i class="bi bi-arrow-repeat me-1"></i>Intermediários
+                                </span>
+                                <div class="scenario-category-pills d-flex flex-wrap gap-2">
+                                    <?php foreach ($cenariosIntermediarios as $key): ?>
+                                        <?php $cenario = $cenarios[$key]; ?>
+                                        <a
+                                            class="scenario-pill"
+                                            :class="{ 'active': cenarioAtual === '<?= $key ?>' }"
+                                            :aria-current="cenarioAtual === '<?= $key ?>' ? 'page' : null"
+                                            href="?cenario=<?= $key ?>"
+                                            @click.prevent="selecionarCenario('<?= $key ?>')"
+                                        >
+                                            <span class="badge rounded-pill tag-pill"><?= $cenario['tag'] ?></span>
+                                            <span><?= $cenario['titulo'] ?></span>
+                                        </a>
+                                    <?php endforeach; ?>
+                                </div>
+                            </div>
+                            <div class="scenario-category">
+                                <span class="scenario-category-label">
+                                    <i class="bi bi-stop-circle me-1"></i>Terminais
+                                </span>
+                                <div class="scenario-category-pills d-flex flex-wrap gap-2">
+                                    <?php foreach ($cenariosTerminais as $key): ?>
+                                        <?php $cenario = $cenarios[$key]; ?>
+                                        <a
+                                            class="scenario-pill"
+                                            :class="{ 'active': cenarioAtual === '<?= $key ?>' }"
+                                            :aria-current="cenarioAtual === '<?= $key ?>' ? 'page' : null"
+                                            href="?cenario=<?= $key ?>"
+                                            @click.prevent="selecionarCenario('<?= $key ?>')"
+                                        >
+                                            <span class="badge rounded-pill tag-pill"><?= $cenario['tag'] ?></span>
+                                            <span><?= $cenario['titulo'] ?></span>
+                                        </a>
+                                    <?php endforeach; ?>
+                                </div>
+                            </div>
+                            <div class="scenario-category">
+                                <span class="scenario-category-label">
+                                    <i class="bi bi-database me-1"></i>Integração
+                                </span>
+                                <div class="scenario-dbphp d-flex">
+                                    <?php $key = 'do_banco_ao_relatorio'; ?>
+                                    <?php $cenario = $cenarios[$key]; ?>
+                                    <a
+                                        class="scenario-pill scenario-pill--dbphp"
+                                        :class="{ 'active': cenarioAtual === '<?= $key ?>' }"
+                                        :aria-current="cenarioAtual === '<?= $key ?>' ? 'page' : null"
+                                        href="?cenario=<?= $key ?>"
+                                        @click.prevent="selecionarCenario('<?= $key ?>')"
+                                    >
+                                        <i class="bi bi-database" aria-hidden="true"></i>
+                                        <span class="badge rounded-pill tag-pill"><?= $cenario['tag'] ?></span>
+                                        <span><?= $cenario['titulo'] ?></span>
+                                    </a>
+                                </div>
+                            </div>
                     </div>
                 </div>
             </div>

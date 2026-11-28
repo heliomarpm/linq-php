@@ -50,6 +50,7 @@ class BenchmarkRunner
             $index++;
         }
 
+        $this->printLegend();
         $this->printGithubAnnotations();
 
         echo PHP_EOL;
@@ -156,7 +157,7 @@ class BenchmarkRunner
         if ($seconds < 2) {
             return self::COLOR_GREEN;
         }
-        if ($seconds < 4) {
+        if ($seconds < 3.5) {
             return self::COLOR_YELLOW;
         }
         return self::COLOR_RED;
@@ -180,6 +181,17 @@ class BenchmarkRunner
         // Calcula o tamanho da linha de separação e pinta de cinza escuro
         $separatorLength = self::NAME_WIDTH + count($dataSizes) * (self::COL_WIDTH + 2);
         echo self::COLOR_DARK_GRAY . str_repeat('=', $separatorLength) . self::COLOR_RESET . PHP_EOL;
+    }
+
+    private function printLegend(): void
+    {
+        echo PHP_EOL . 'legend: '
+            . self::COLOR_GREEN . '■ < 2s' . self::COLOR_RESET
+            . '  |  '
+            . self::COLOR_YELLOW . '■ < 3.5s' . self::COLOR_RESET
+            . '  |  '
+            . self::COLOR_RED . '■ > 3.5s' . self::COLOR_RESET
+            . PHP_EOL;
     }
 
     private function printRow(string $name, array $results, array $dataSizes, bool $isEven = false, bool $isFinal = true): void
