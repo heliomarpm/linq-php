@@ -1,7 +1,7 @@
 # Tarefas do Projeto: LinqPHP
 
 > **Meta:** Elevar performance e confiabilidade do core com contratos explícitos e benchmarks reproduzíveis\
-> **Status:** em andamento | **Progresso:** 69/70 (98%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-28
+> **Status:** concluído | **Progresso:** 70/70 (100%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-28
 
 ## Em progresso
 
@@ -11,15 +11,13 @@
 
 ## Backlog
 
-### Baixa Prioridade
-
-- [ ] **T-070 · P3 · Avaliar subida de nível do PHPStan acima do nível 8**
-  - Origem: `manual`
-  - Dependências: nenhuma
-  - Referências: [phpstan.neon](../phpstan.neon), [LinqPHP.php](../src/LinqPHP.php), [composer.json](../composer.json)
-  - Critérios de aceite: avaliar a elevação de `level` em `phpstan.neon` (atual `8`, `paths: [src]`, `treatPhpDocTypesAsCertain: false`) para nível `9` e `max`/`10`, inventariando erros por categoria (ex.: operações sobre `mixed`); decidir com evidência entre aplicar a subida agora ou adiar sem quebrar assinaturas públicas; se aplicada, `composer lint`, `composer test` e `composer format` passam com 0 erros.
+(nenhuma)
 
 ## Concluídas recentemente
+
+- [x] **T-070 · P3 · Avaliar subida de nível do PHPStan acima do nível 8** (2026-11-28)
+  - Arquivos: [phpstan.neon](../phpstan.neon), [LinqPHP.php](../src/LinqPHP.php)
+  - Evidência: Avaliação executada com PHPStan 2.3.2 em `src/LinqPHP.php`: nível `8` = `0` erros; nível `9` = `38` erros (22 por PHPDoc `list<mixed>` em `normalizeWhereConditions()`, 10 nos acumuladores sobre `array<string, mixed>` no `groupBy()`/`accumulateCustomGroups()`, 4 em `orderBy()`, 1 em `array_flip()`, 1 em `projectWithCallable()`); nível `max` (10) = `51` erros (+13 checagens extras sobre `mixed`). Decisão: manter nível `8` para evitar `@phpstan-ignore` ou perda de performance nos loops quentes do `groupBy()`.
 
 - [x] **T-069 · P3 · Avaliar necessidade de auditoria ampliada ou redesenho** (2026-11-28)
   - Arquivos: [Spec 001](../docs/specs/001-contrato-estrito-agregacoes.md), [ADR-005](../docs/adr/ADR-005.md), [TASKS.md](./TASKS.md)
