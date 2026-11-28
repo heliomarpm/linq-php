@@ -11,6 +11,7 @@ use HeliomarPM\LinqPHP\LinqPHP;
 class BenchPerformance
 {
     private array $vendas;
+    private array $vendasString;
     private array $produtos;
     private array $dadosParaDistinct;
 
@@ -21,13 +22,14 @@ class BenchPerformance
     {
         $tamanho = $params['tamanho'];
         $this->vendas = [];
+        $this->vendasString = [];
         $this->produtos = [];
         $this->dadosParaDistinct = [];
 
         $statusOptions = ['concluido', 'pendente', 'cancelado'];
 
         // 1. Gera tabela de Produtos (10% do tamanho total para simular um catálogo realista)
-        $qtdProdutos = max(1, (int)($tamanho / 10));
+        $qtdProdutos = max(1, (int) ($tamanho / 10));
         for ($i = 0; $i < $qtdProdutos; $i++) {
             $this->produtos[] = [
                 'id_produto' => $i,
@@ -40,11 +42,19 @@ class BenchPerformance
         for ($i = 0; $i < $tamanho; $i++) {
             $produto_id = $i % $qtdProdutos;
             $status = $statusOptions[$i % count($statusOptions)];
+            $valor = ((($i * 97) % 991) + 10) / 10;
 
             $this->vendas[] = [
                 'id_venda' => $i,
                 'produto_id' => $produto_id,
-                'valor' => ((($i * 97) % 991) + 10) / 10,
+                'valor' => $valor,
+                'status' => $status,
+            ];
+
+            $this->vendasString[] = [
+                'id_venda' => $i,
+                'produto_id' => $produto_id,
+                'valor' => (string) $valor,
                 'status' => $status,
             ];
 
@@ -75,8 +85,8 @@ class BenchPerformance
     public function benchWhereSimples(array $params): void
     {
         LinqPHP::from($this->vendas)
-          ->where(['status', '=', 'concluido'])
-          ->toArray();
+            ->where(['status', '=', 'concluido'])
+            ->toArray();
     }
 
     /**
@@ -88,11 +98,11 @@ class BenchPerformance
     public function benchAgrupamento(array $params): void
     {
         LinqPHP::from($this->vendas)
-          ->groupBy(['produto_id'], [
-              'sum' => ['valor'],
-              'count' => ['id_venda'],
-          ])
-          ->toArray();
+            ->groupBy(['produto_id'], [
+                'sum' => ['valor'],
+                'count' => ['id_venda'],
+            ])
+            ->toArray();
     }
 
     /**
@@ -104,8 +114,8 @@ class BenchPerformance
     public function benchInnerJoin(array $params): void
     {
         LinqPHP::from($this->vendas)
-          ->join($this->produtos, JoinType::INNER, ['produto_id' => 'id_produto'])
-          ->toArray();
+            ->join($this->produtos, JoinType::INNER, ['produto_id' => 'id_produto'])
+            ->toArray();
     }
 
     /**
@@ -117,7 +127,96 @@ class BenchPerformance
     public function benchDistinct(array $params): void
     {
         LinqPHP::from($this->dadosParaDistinct)
-          ->distinct()
-          ->toArray();
+            ->distinct()
+            ->toArray();
+    }
+
+    /**
+     * @ParamProviders({"provideDataSizes"})
+     * @BeforeMethods({"setUp"})
+     * @Revs(10)
+     * @Iterations(3)
+     */
+    public function benchSumPermissive(array $params): void
+    {
+        LinqPHP::from($this->vendas)->sum('valor', strict: false);
+    }
+
+    /**
+     * @ParamProviders({"provideDataSizes"})
+     * @BeforeMethods({"setUp"})
+     * @Revs(10)
+     * @Iterations(3)
+     */
+    public function benchSumStrict(array $params): void
+    {
+        LinqPHP::from($this->vendas)->sum('valor', strict: true);
+    }
+
+    /**
+     * @ParamProviders({"provideDataSizes"})
+     * @BeforeMethods({"setUp"})
+     * @Revs(10)
+     * @Iterations(3)
+     */
+    public function benchSumPermissiveStrings(array $params): void
+    {
+        LinqPHP::from($this->vendasString)->sum('valor', strict: false);
+    }
+
+    /**
+     * @ParamProviders({"provideDataSizes"})
+     * @BeforeMethods({"setUp"})
+     * @Revs(10)
+     * @Iterations(3)
+     */
+    public function benchAvgPermissive(array $params): void
+    {
+        LinqPHP::from($this->vendas)->avg('valor', strict: false);
+    }
+
+    /**
+     * @ParamProviders({"provideDataSizes"})
+     * @BeforeMethods({"setUp"})
+     * @Revs(10)
+     * @Iterations(3)
+     */
+    public function benchAvgStrict(array $params): void
+    {
+        LinqPHP::from($this->vendas)->avg('valor', strict: true);
+    }
+
+    /**
+     * @ParamProviders({"provideDataSizes"})
+     * @BeforeMethods({"setUp"})
+     * @Revs(10)
+     * @Iterations(3)
+     */
+    public function benchAgrupamentoPermissive(array $params): void
+    {
+        LinqPHP::from($this->vendas)
+            ->groupBy(['produto_id'], [
+                'sum' => ['valor'],
+                'avg' => ['valor' => 'media'],
+                'count' => ['id_venda'],
+            ], strict: false)
+            ->toArray();
+    }
+
+    /**
+     * @ParamProviders({"provideDataSizes"})
+     * @BeforeMethods({"setUp"})
+     * @Revs(10)
+     * @Iterations(3)
+     */
+    public function benchAgrupamentoStrict(array $params): void
+    {
+        LinqPHP::from($this->vendas)
+            ->groupBy(['produto_id'], [
+                'sum' => ['valor'],
+                'avg' => ['valor' => 'media'],
+                'count' => ['id_venda'],
+            ], strict: true)
+            ->toArray();
     }
 }
