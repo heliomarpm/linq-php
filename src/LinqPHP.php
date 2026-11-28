@@ -21,6 +21,13 @@ use UnderflowException;
  */
 class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 {
+    private const AGG_SUM = 0;
+    private const AGG_COUNT = 1;
+    private const AGG_MAX = 2;
+    private const AGG_MIN = 3;
+    private const AGG_AVG = 4;
+    private const AGG_COUNT_ALL = 5;
+
     private static ?bool $hasMbString = null;
 
     /** @var list<array<string, mixed>> */
@@ -189,7 +196,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *
      * @param list<array<string, mixed>> $joinData O array a ser unido.
      * @param JoinType $joinType O tipo de união a ser realizada. Os valores válidos são "INNER", "LEFT", "RIGHT" ou "FULL". O padrão é "INNER".
-     * @param array<int|string, string> $relatedFields Os campos usados para determinar a relação entre os arrays. O padrão é um array vazio.
+     * @param string|array<int|string, string> $relatedFields Os campos (ou nome de campo único) usados para determinar a relação entre os arrays. O padrão é um array vazio.
      * @return LinqPHP O objeto atual com o array unido.
      *
      * * Exemplo de uso:
@@ -212,8 +219,12 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * ]
      * ```
      */
-    public function join(array $joinData, JoinType $joinType, array $relatedFields): self
+    public function join(array $joinData, JoinType $joinType, string|array $relatedFields): self
     {
+        if (is_string($relatedFields)) {
+            $relatedFields = [$relatedFields];
+        }
+
         // Normaliza: ['id', 'x' => 'y'] → ['id'=>'id','x'=>'y']
         $leftFields = [];
         $rightFields = [];
@@ -417,7 +428,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * Preserva todos os registros da coleção atual e preenche colunas ausentes do array unido com null.
      *
      * @param list<array<string, mixed>> $joinData O array a ser unido.
-     * @param array<int|string, string> $relatedFields Os campos usados para determinar a relação entre os arrays.
+     * @param string|array<int|string, string> $relatedFields Os campos (ou campo único) usados para determinar a relação entre os arrays.
      * @return LinqPHP O objeto atual com o array unido.
      *
      * * Exemplo de uso:
@@ -427,7 +438,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *     ->toArray();
      * ```
      */
-    public function leftJoin(array $joinData, array $relatedFields): self
+    public function leftJoin(array $joinData, string|array $relatedFields): self
     {
         return $this->join($joinData, JoinType::LEFT, $relatedFields);
     }
@@ -437,7 +448,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * Preserva todos os registros do array da direita e preenche colunas ausentes da coleção atual com null.
      *
      * @param list<array<string, mixed>> $joinData O array a ser unido.
-     * @param array<int|string, string> $relatedFields Os campos usados para determinar a relação entre os arrays.
+     * @param string|array<int|string, string> $relatedFields Os campos (ou campo único) usados para determinar a relação entre os arrays.
      * @return LinqPHP O objeto atual com o array unido.
      *
      * * Exemplo de uso:
@@ -447,7 +458,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *     ->toArray();
      * ```
      */
-    public function rightJoin(array $joinData, array $relatedFields): self
+    public function rightJoin(array $joinData, string|array $relatedFields): self
     {
         return $this->join($joinData, JoinType::RIGHT, $relatedFields);
     }
@@ -457,7 +468,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * Retorna todos os registros de ambos os arrays, preenchendo correspondências ausentes com null.
      *
      * @param list<array<string, mixed>> $joinData O array a ser unido.
-     * @param array<int|string, string> $relatedFields Os campos usados para determinar a relação entre os arrays.
+     * @param string|array<int|string, string> $relatedFields Os campos (ou campo único) usados para determinar a relação entre os arrays.
      * @return LinqPHP O objeto atual com o array unido.
      *
      * * Exemplo de uso:
@@ -467,7 +478,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *     ->toArray();
      * ```
      */
-    public function fullJoin(array $joinData, array $relatedFields): self
+    public function fullJoin(array $joinData, string|array $relatedFields): self
     {
         return $this->join($joinData, JoinType::FULL, $relatedFields);
     }
@@ -477,7 +488,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * Retorna apenas os registros que possuem correspondência em ambas as coleções.
      *
      * @param list<array<string, mixed>> $joinData O array a ser unido.
-     * @param array<int|string, string> $relatedFields Os campos usados para determinar a relação entre os arrays.
+     * @param string|array<int|string, string> $relatedFields Os campos (ou campo único) usados para determinar a relação entre os arrays.
      * @return LinqPHP O objeto atual com o array unido.
      *
      * * Exemplo de uso:
@@ -487,7 +498,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *     ->toArray();
      * ```
      */
-    public function innerJoin(array $joinData, array $relatedFields): self
+    public function innerJoin(array $joinData, string|array $relatedFields): self
     {
         return $this->join($joinData, JoinType::INNER, $relatedFields);
     }
@@ -592,7 +603,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             $key = $cond[0];
             $operator = $cond[1];
             $value = $cond[2];
-            $needsLower = (bool)$cond[3];
+            $needsLower = (bool) $cond[3];
 
             $filtered = [];
             if (!$needsLower) {
@@ -891,26 +902,43 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * Agrupa os dados com base nos campos especificados e realiza agregações (sum, count, max, min, avg).
      * Suporta aliases nas agregações via `['campo_origem' => 'alias_destino']`.
      *
-     * @param list<string> $groupingFields Os campos para agrupar os dados.
-     * @param array<string, array<int|string, string>> $aggregations As agregações a serem realizadas nos dados.
+     * Semântica de nulos (alinhada ao SQL):
+     * - `sum`, `avg`, `max`, `min`: valores `null` são ignorados.
+     * - `count` com `'*'`: conta todas as linhas do grupo.
+     * - `count` com um campo: conta apenas as linhas em que o campo **não é null** (equivale a `COUNT(campo)`).
+     * - Se o campo não existir na linha, lança InvalidArgumentException (exceto em `count` com `'*'`).
+     *
+     * Sem `$aggregations`: cada coluna que não é chave de grupo é agregada pelo tipo do valor.
+     * Valores `int`/`float` são somados; qualquer outro tipo (inclusive strings numéricas, como CPF e CEP)
+     * mantém o maior valor do grupo. Colunas que misturam os dois casos lançam exceção.
+     * Para controle total (ex.: `count`, `avg`, `min`), informe `$aggregations`.
+     *
+     * @param string|list<string> $groupingFields Campo único ou lista de campos para agrupar os dados.
+     * @param array<string, string|array<int|string, string>> $aggregations As agregações a serem realizadas nos dados.
+     * @param bool $strict Quando true, `sum` e `avg` aceitam apenas `int` e `float` (rejeita strings numéricas).
      *
      * @return LinqPHP A instância atual da classe.
-     * @throws InvalidArgumentException Quando uma operação de agregação não for suportada.
+     * @throws InvalidArgumentException Quando uma operação de agregação não for suportada, um campo estiver ausente,
+     *                                  um valor numérico for inválido ou um total de `sum`/`avg` não for finito.
      *
      * Exemplo de uso:
      * ```php
      * $resumo = LinqPHP::from($vendas)
-     *     ->groupBy(['vendedor'], [
+     *     ->groupBy('vendedor', [
      *         'sum'   => ['valor' => 'total_vendido'],
-     *         'count' => ['id' => 'qtd_vendas'],
+     *         'count' => ['*' => 'qtd_vendas', 'desconto' => 'qtd_com_desconto'],
      *     ])
      *     ->toArray();
      * ```
      */
-    public function groupBy(array $groupingFields, array $aggregations = []): self
+    public function groupBy(string|array $groupingFields, array $aggregations = [], bool $strict = false): self
     {
         if ($this->data === []) {
             return $this;
+        }
+
+        if (is_string($groupingFields)) {
+            $groupingFields = [$groupingFields];
         }
 
         if ($aggregations === []) {
@@ -918,100 +946,122 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return $this;
         }
 
-        $opMap = ['sum' => 0, 'count' => 1, 'max' => 2, 'min' => 3, 'avg' => 4];
-        $unaliasedFields = [];
+        [$specs, $template] = $this->compileAggregations($aggregations);
 
-        foreach ($aggregations as $operation => $fields) {
-            $op = strtolower($operation);
-            if (!isset($opMap[$op])) {
-                throw new InvalidArgumentException("Unsupported aggregation operation: {$operation}");
-            }
-            if (is_array($fields)) {
-                foreach ($fields as $key => $fieldOrAlias) {
-                    if (is_int($key)) {
-                        $unaliasedFields[] = $fieldOrAlias;
-                    }
-                }
-            }
-        }
-
-        $valueCounts = array_count_values($unaliasedFields);
-        $duplicatedFields = [];
-        foreach ($valueCounts as $f => $cnt) {
-            if ($cnt > 1) {
-                $duplicatedFields[(string)$f] = true;
-            }
-        }
-
-        /** @var list<array{0: int, 1: string, 2: string}> $compiledAggregations */
-        $compiledAggregations = [];
-        /** @var array<string, mixed> $aggInitTemplate */
-        $aggInitTemplate = [];
-        $hasAvg = false;
-
-        foreach ($aggregations as $operation => $fields) {
-            $op = strtolower($operation);
-            $opCode = $opMap[$op];
-            if ($opCode === 4) {
-                $hasAvg = true;
-            }
-            if (is_array($fields)) {
-                foreach ($fields as $key => $fieldOrAlias) {
-                    if (is_int($key)) {
-                        $field = $fieldOrAlias;
-                        $fieldName = isset($duplicatedFields[$field])
-                            ? $field . "_({$op})"
-                            : $field;
-                    } else {
-                        $field = (string)$key;
-                        $fieldName = $fieldOrAlias;
-                    }
-                    $compiledAggregations[] = [$opCode, $field, $fieldName];
-                    if ($opCode === 0) {
-                        $aggInitTemplate[$fieldName] = 0.0;
-                    } elseif ($opCode === 1) {
-                        $aggInitTemplate[$fieldName] = 0;
-                    } else {
-                        $aggInitTemplate[$fieldName] = null;
-                    }
-                }
-            }
-        }
-
-        // Ultra fast-path: chave única + 1 soma (sem chamadas de método por linha)
-        if (count($groupingFields) === 1 && count($compiledAggregations) === 1 && $compiledAggregations[0][0] === 0) {
-            $singleField = $groupingFields[0];
-            [, $sumField, $outField] = $compiledAggregations[0];
-            $groupedResult = [];
+        // Ultra fast-path: 1 chave + 1 soma
+        if (count($groupingFields) === 1 && count($specs) === 1 && $specs[0][0] === self::AGG_SUM) {
+            $groupField = $groupingFields[0];
+            [, $sumField, $outField] = $specs[0];
+            $groups = [];
 
             foreach ($this->data as $item) {
-                $val = $item[$singleField] ?? null;
+                $v = $item[$sumField] ?? null;
+                if (is_int($v) || is_float($v)) {
+                    $num = $v;
+                } elseif ($v === null) {
+                    if (!array_key_exists($sumField, $item)) {
+                        throw new InvalidArgumentException("Missing field '{$sumField}' in groupBy aggregation.");
+                    }
+                    $num = 0;
+                } else {
+                    $num = $this->normalizeNumericAggregationValue($v, $strict, 'groupBy sum', $sumField) ?? 0;
+                }
+
+                $val = $item[$groupField] ?? null;
                 $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
 
-                if (!isset($groupedResult[$gk])) {
-                    $groupedResult[$gk] = [$singleField => $val, $outField => (float)($item[$sumField] ?? 0)];
+                if (isset($groups[$gk])) {
+                    $groups[$gk][$outField] += $num;
                 } else {
-                    $groupedResult[$gk][$outField] += (float)($item[$sumField] ?? 0);
+                    $groups[$gk] = [$groupField => $val, $outField => (float) $num];
                 }
             }
 
-            $this->data = array_values($groupedResult);
+            foreach ($groups as $g) {
+                if (!is_finite($g[$outField])) {
+                    throw new InvalidArgumentException("groupBy sum field '{$outField}' produced a non-finite result.");
+                }
+            }
+
+            $this->data = array_values($groups);
             return $this;
         }
 
-        $this->data = $this->accumulateCustomGroups(
-            $groupingFields,
-            $compiledAggregations,
-            $aggInitTemplate,
-            $hasAvg
-        );
+        $this->data = $this->accumulateCustomGroups($groupingFields, $specs, $template, $strict);
         return $this;
+    }
+
+    /**
+     * @param array<string, string|array<int|string, string>> $aggregations
+     * @return array{0: list<array{0:int,1:string,2:string}>, 1: array<string,mixed>}
+     */
+    private function compileAggregations(array $aggregations): array
+    {
+        $opMap = [
+            'sum' => self::AGG_SUM,
+            'count' => self::AGG_COUNT,
+            'max' => self::AGG_MAX,
+            'min' => self::AGG_MIN,
+            'avg' => self::AGG_AVG,
+        ];
+
+        $unaliased = [];
+        foreach ($aggregations as $operation => $fields) {
+            if (!isset($opMap[strtolower((string) $operation)])) {
+                throw new InvalidArgumentException("Unsupported aggregation operation: {$operation}");
+            }
+            if (is_string($fields)) {
+                $unaliased[$fields] = ($unaliased[$fields] ?? 0) + 1;
+            } elseif (is_array($fields)) {
+                foreach ($fields as $key => $fieldOrAlias) {
+                    if (is_int($key)) {
+                        $unaliased[$fieldOrAlias] = ($unaliased[$fieldOrAlias] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+
+        $specs = [];
+        $template = [];
+
+        foreach ($aggregations as $operation => $fields) {
+            if (is_string($fields)) {
+                $fields = [$fields];
+            } elseif (!is_array($fields)) {
+                continue;
+            }
+            $op = strtolower((string) $operation);
+
+            foreach ($fields as $key => $fieldOrAlias) {
+                if (is_int($key)) {
+                    $field = $fieldOrAlias;
+                    $out = ($unaliased[$field] ?? 0) > 1 ? "{$field}_({$op})" : $field;
+                } else {
+                    $field = (string) $key;
+                    $out = $fieldOrAlias;
+                }
+
+                $opCode = $opMap[$op];
+                if ($opCode === self::AGG_COUNT && $field === '*') {
+                    $opCode = self::AGG_COUNT_ALL;
+                }
+
+                $specs[] = [$opCode, $field, $out];
+                $template[$out] = match ($opCode) {
+                    self::AGG_SUM => 0.0,
+                    self::AGG_COUNT, self::AGG_COUNT_ALL, self::AGG_AVG => 0,
+                    default => null,
+                };
+            }
+        }
+
+        return [$specs, $template];
     }
 
     /**
      * Seleciona os elementos do array de dados com base nas chaves fornecidas ou projeta cada linha via closure.
      *
-     * @param array<int|string, string|callable>|(callable(array<string, mixed>): array<string, mixed>) $selectors Lista de colunas, mapa de aliases/closures ou closure de linha inteira.
+     * @param string|array<int|string, string|callable>|(callable(array<string, mixed>): array<string, mixed>) $selectors Nome de coluna única, lista de colunas, mapa de aliases/closures ou closure de linha inteira.
      * @param bool $strict Define o comportamento estrito da seleção.
      *
      * @return LinqPHP Retorna a instância atual para encadeamento (fluent interface).
@@ -1029,9 +1079,11 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *     ->toArray();
      * ```
      */
-    public function select(array|callable $selectors = [], bool $strict = false): self
+    public function select(string|array|callable $selectors = [], bool $strict = false): self
     {
-        if (!is_array($selectors)) {
+        if (is_string($selectors)) {
+            $selectors = [$selectors];
+        } elseif (!is_array($selectors)) {
             return $this->projectWithCallable($selectors);
         }
 
@@ -1172,7 +1224,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 if (is_int($origKey)) {
                     $mapping[$aliasOrField] = $aliasOrField;
                 } else {
-                    $mapping[(string)$origKey] = $aliasOrField;
+                    $mapping[(string) $origKey] = $aliasOrField;
                 }
             }
 
@@ -1266,7 +1318,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 ];
                 $requiredSourceFields[] = $field;
             } else {
-                $source = (string)$origKey;
+                $source = (string) $origKey;
                 $plan[] = [
                     'type' => 'field',
                     'source' => $source,
@@ -1598,7 +1650,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return $this;
         }
 
-        $field = (string)$key;
+        $field = (string) $key;
         $data = array_column($this->data, $field);
 
         if ($data === []) {
@@ -1634,7 +1686,8 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     /**
      * Ordena o array de dados de acordo com os campos, direções e funções fornecidos.
      *
-     * @param array<int|string, mixed>|callable $fields Os campos ou função de ordenação. Pode ser:
+     * @param string|array<int|string, mixed>|callable $fields Os campos ou função de ordenação. Pode ser:
+     *                                                  - Uma string única `'campo'` (atalho para `orderByKey('campo')`)
      *                                                  - Uma closure/função única (extração ou comparador)
      *                                                  - Uma lista de campos ['campo1', 'campo2'] (padrão ASC)
      *                                                  - Um array associativo ['campo1' => 'asc', 'campo2' => 'desc']
@@ -1663,10 +1716,14 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * ])->toArray();
      * ```
      */
-    public function orderBy(array|callable $fields): self
+    public function orderBy(string|array|callable $fields): self
     {
         if ($this->data === []) {
             return $this;
+        }
+
+        if (is_string($fields)) {
+            return $this->orderByKey($fields);
         }
 
         if ($this->isCallableObjectOrArray($fields)) {
@@ -1706,24 +1763,24 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 if (is_bool($direction)) {
                     $sort = $direction ? SORT_DESC : SORT_ASC;
                 } else {
-                    $sort = strtolower((string)$direction) === 'desc' ? SORT_DESC : SORT_ASC;
+                    $sort = strtolower((string) $direction) === 'desc' ? SORT_DESC : SORT_ASC;
                 }
             } elseif (is_numeric($key)) {
-                $field = (string)$value;
+                $field = (string) $value;
                 $sort = SORT_ASC;
             } else {
-                $field = (string)$key;
+                $field = (string) $key;
                 if (is_bool($value)) {
                     $sort = $value ? SORT_DESC : SORT_ASC;
                 } else {
-                    $sort = strtolower((string)$value) === 'desc' ? SORT_DESC : SORT_ASC;
+                    $sort = strtolower((string) $value) === 'desc' ? SORT_DESC : SORT_ASC;
                 }
             }
 
             if ($callable !== null) {
                 $column = $this->extractOrderByColumn($callable);
             } else {
-                $column = array_column($this->data, (string)$field);
+                $column = array_column($this->data, (string) $field);
                 if ($column === []) {
                     throw new InvalidArgumentException('This field does not exist for sorting.');
                 }
@@ -1814,7 +1871,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             if ($isCallable) {
                 $key = $keySelector($item);
             } else {
-                $col = (string)$keySelector;
+                $col = (string) $keySelector;
                 if (!array_key_exists($col, $item)) {
                     throw new InvalidArgumentException("Index key '{$col}' does not exist in item.");
                 }
@@ -1971,8 +2028,8 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
         throw new UnderflowException(
             $predicate === null
-                ? 'A coleção está vazia.'
-                : 'Nenhum elemento da coleção satisfaz o predicado.'
+            ? 'A coleção está vazia.'
+            : 'Nenhum elemento da coleção satisfaz o predicado.'
         );
     }
 
@@ -2215,53 +2272,141 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     }
 
     /**
+     * Conta os registros em que o campo informado não é null (equivale a `COUNT(campo)` do SQL).
+     * Não altera a coleção. Para contar todos os registros, use `count()`.
+     *
+     * @param string $field Nome do campo a verificar.
+     * @return int Quantidade de registros com valor não nulo.
+     * @throws InvalidArgumentException Quando o campo não existe no registro.
+     *
+     * Exemplo de uso:
+     * ```php
+     * $comEmail = LinqPHP::from($users)->countNotNull('email');
+     * ```
+     */
+    public function countNotNull(string $field): int
+    {
+        $c = 0;
+
+        foreach ($this->data as $item) {
+            if (($item[$field] ?? null) !== null) {
+                $c++;
+            } elseif (!array_key_exists($field, $item)) {
+                throw new InvalidArgumentException("Missing field '{$field}' in countNotNull aggregation.");
+            }
+        }
+
+        return $c;
+    }
+
+    /**
      * Calcula a soma numérica de uma coluna ou valor projetado por uma função.
      *
-     * @param string|(callable(array<string, mixed>): (int|float)) $field Nome da coluna ou closure que retorna o valor numérico.
+     * @param string|(callable(array<string, mixed>): mixed) $field Nome da coluna ou closure que retorna o valor numérico.
+     * @param bool $strict Quando true, aceita apenas `int` e `float` finitos (rejeita strings numéricas).
      * @return int|float O total somado (retorna 0 para coleção vazia).
+     * @throws InvalidArgumentException Quando o campo está ausente ou o valor é não numérico / não finito.
      *
      * * Exemplo de uso:
      * ```php
      * $totalQtd = LinqPHP::from($itens)->sum('qtd');
-     * $totalFaturado = LinqPHP::from($itens)->sum(fn($i) => $i['qtd'] * $i['preco']);
+     * $totalFaturado = LinqPHP::from($itens)->sum(fn($i) => $i['qtd'] * $i['preco'], strict: true);
      * ```
      */
-    public function sum(string|callable $field): int|float
+    public function sum(string|callable $field, bool $strict = false): int|float
     {
         if ($this->data === []) {
             return 0;
         }
 
         $total = 0;
-        $isCallable = $this->isCallableObjectOrArray($field);
 
-        foreach ($this->data as $item) {
-            $val = $isCallable ? $field($item) : ($item[(string)$field] ?? 0);
-            $total += is_numeric($val) ? $val : 0;
+        if ($this->isCallableObjectOrArray($field)) {
+            foreach ($this->data as $item) {
+                $v = $field($item);
+                if (is_int($v) || is_float($v)) {
+                    $total += $v;
+                } elseif ($v !== null) {
+                    $total += $this->normalizeNumericAggregationValue($v, $strict, 'sum', 'closure') ?? 0;
+                }
+            }
+            $name = 'closure';
+        } else {
+            $name = (string) $field;
+            foreach ($this->data as $item) {
+                $v = $item[$name] ?? null;
+                if (is_int($v) || is_float($v)) {
+                    $total += $v;
+                } elseif ($v !== null) {
+                    $total += $this->normalizeNumericAggregationValue($v, $strict, 'sum', $name) ?? 0;
+                } elseif (!array_key_exists($name, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$name}' in sum aggregation.");
+                }
+            }
+        }
+
+        if (is_float($total) && !is_finite($total)) {
+            throw new InvalidArgumentException("sum field '{$name}' produced a non-finite result.");
         }
 
         return $total;
     }
 
     /**
-     * Calcula a média aritmética de uma coluna ou valor projetado por uma função.
+     * Calcula a média aritmética de uma coluna ou valor projetado por uma função, descartando valores null.
      *
-     * @param string|(callable(array<string, mixed>): (int|float)) $field Nome da coluna ou closure que retorna o valor numérico.
-     * @return float|null A média aritmética ou null caso a coleção esteja vazia.
+     * @param string|(callable(array<string, mixed>): mixed) $field Nome da coluna ou closure que retorna o valor numérico.
+     * @param bool $strict Quando true, aceita apenas `int` e `float` finitos (rejeita strings numéricas).
+     * @return float|null A média aritmética ou null caso a coleção esteja vazia ou todos os valores sejam null.
+     * @throws InvalidArgumentException Quando o campo está ausente ou o valor é não numérico / não finito.
      *
      * * Exemplo de uso:
      * ```php
      * $ticketMedio = LinqPHP::from($vendas)->avg('valor');
      * ```
      */
-    public function avg(string|callable $field): ?float
+    public function avg(string|callable $field, bool $strict = false): ?float
     {
-        $count = count($this->data);
-        if ($count === 0) {
+        if ($this->data === []) {
             return null;
         }
 
-        return (float)($this->sum($field) / $count);
+        $total = 0;   // int preserva exatidão enquanto não estourar
+        $n = 0;
+
+        if ($this->isCallableObjectOrArray($field)) {
+            foreach ($this->data as $item) {
+                $v = $field($item);
+                if (is_int($v) || is_float($v)) {
+                    $total += $v;
+                    $n++;
+                } elseif ($v !== null) {
+                    $total += $this->normalizeNumericAggregationValue($v, $strict, 'avg', 'closure') ?? 0;
+                    $n++;
+                }
+            }
+            $name = 'closure';
+        } else {
+            $name = (string) $field;
+            foreach ($this->data as $item) {
+                $v = $item[$name] ?? null;
+                if (is_int($v) || is_float($v)) {
+                    $total += $v;
+                    $n++;
+                } elseif ($v !== null) {
+                    $total += $this->normalizeNumericAggregationValue($v, $strict, 'avg', $name) ?? 0;
+                    $n++;
+                } elseif (!array_key_exists($name, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$name}' in avg aggregation.");
+                }
+            }
+        }
+
+        if (is_float($total) && !is_finite($total)) {
+            throw new InvalidArgumentException("avg field '{$name}' produced a non-finite result.");
+        }
+
+        return $n > 0 ? (float) ($total / $n) : null;
     }
 
     /**
@@ -2269,6 +2414,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *
      * @param string|(callable(array<string, mixed>): mixed) $field Nome da coluna ou closure de projeção.
      * @return mixed O menor valor encontrado, ou null caso a coleção esteja vazia.
+     * @throws InvalidArgumentException Quando o campo informado não existe no registro.
      *
      * * Exemplo de uso:
      * ```php
@@ -2281,17 +2427,29 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return null;
         }
 
-        $isCallable = $this->isCallableObjectOrArray($field);
         $min = null;
-        $first = true;
 
+        if ($this->isCallableObjectOrArray($field)) {
+            foreach ($this->data as $item) {
+                $v = $field($item);
+                if ($v !== null && ($min === null || $v < $min)) {
+                    $min = $v;
+                }
+            }
+            return $min;
+        }
+
+        $name = (string) $field;
         foreach ($this->data as $item) {
-            $val = $isCallable ? $field($item) : ($item[(string)$field] ?? null);
-            if ($first) {
-                $min = $val;
-                $first = false;
-            } elseif ($val !== null && ($min === null || $val < $min)) {
-                $min = $val;
+            $v = $item[$name] ?? null;
+            if ($v === null) {
+                if (!array_key_exists($name, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$name}' in min aggregation.");
+                }
+                continue;
+            }
+            if ($min === null || $v < $min) {
+                $min = $v;
             }
         }
 
@@ -2303,6 +2461,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      *
      * @param string|(callable(array<string, mixed>): mixed) $field Nome da coluna ou closure de projeção.
      * @return mixed O maior valor encontrado, ou null caso a coleção esteja vazia.
+     * @throws InvalidArgumentException Quando o campo informado não existe no registro.
      *
      * * Exemplo de uso:
      * ```php
@@ -2315,24 +2474,34 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return null;
         }
 
-        $isCallable = $this->isCallableObjectOrArray($field);
         $max = null;
-        $first = true;
 
+        if ($this->isCallableObjectOrArray($field)) {
+            foreach ($this->data as $item) {
+                $v = $field($item);
+                if ($v !== null && ($max === null || $v > $max)) {
+                    $max = $v;
+                }
+            }
+            return $max;
+        }
+
+        $name = (string) $field;
         foreach ($this->data as $item) {
-            $val = $isCallable ? $field($item) : ($item[(string)$field] ?? null);
-            if ($first) {
-                $max = $val;
-                $first = false;
-            } elseif ($val !== null && ($max === null || $val > $max)) {
-                $max = $val;
+            $v = $item[$name] ?? null;
+            if ($v === null) {
+                if (!array_key_exists($name, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$name}' in max aggregation.");
+                }
+                continue;
+            }
+            if ($max === null || $v > $max) {
+                $max = $v;
             }
         }
 
         return $max;
     }
-
-
 
     /**
      * @param list<array<string, mixed>> $data
@@ -2411,7 +2580,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         }
 
         if (is_float($value)) {
-            return (string)$value;
+            return (string) $value;
         }
 
         return serialize($value);
@@ -2442,7 +2611,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     private function buildCompositeKey(array $item, array $fields): string
     {
         if (count($fields) === 1) {
-            return (string)$this->encodeHashKey($item[$fields[0]] ?? null);
+            return (string) $this->encodeHashKey($item[$fields[0]] ?? null);
         }
 
         $keyParts = [];
@@ -2451,7 +2620,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             if (is_string($val)) {
                 $keyParts[] = $val;
             } elseif (is_int($val) || is_float($val)) {
-                $keyParts[] = (string)$val;
+                $keyParts[] = (string) $val;
             } elseif ($val === null) {
                 $keyParts[] = "\1N";
             } elseif ($val === false) {
@@ -2480,7 +2649,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             if (is_string($val)) {
                 $keyParts[] = $val;
             } elseif (is_int($val) || is_float($val)) {
-                $keyParts[] = (string)$val;
+                $keyParts[] = (string) $val;
             } elseif ($val === false) {
                 $keyParts[] = "\1F";
             } else {
@@ -2518,7 +2687,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             // Mapa associativo ergonômico: ['status' => 'concluido', 'vip' => true]
             $mapped = [];
             foreach ($conditions as $field => $val) {
-                $mapped[] = [(string)$field, '=', $val];
+                $mapped[] = [(string) $field, '=', $val];
             }
             $conditions = $mapped;
         } else {
@@ -2556,7 +2725,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             }
 
             $val = $cond[2];
-            $operator = strtolower(trim((string)$cond[1]));
+            $operator = strtolower(trim((string) $cond[1]));
 
             if ($operator === 'between' || $operator === 'not between') {
                 if (!is_array($val) || count($val) !== 2 || !array_key_exists(0, $val) || !array_key_exists(1, $val)) {
@@ -2629,7 +2798,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 $key = $condition[0];
                 $operator = $condition[1];
                 $value = $condition[2];
-                $needsLower = (bool)($condition[3] ?? false);
+                $needsLower = (bool) ($condition[3] ?? false);
 
                 $itemValue = $item[$key] ?? null;
                 if ($needsLower && is_string($itemValue)) {
@@ -2726,213 +2895,237 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     }
 
     /**
-     * Executa o agrupamento padrão (sem agregações customizadas) sem chamadas de método por linha.
+     * Agrupamento padrão (sem agregações explícitas), em uma única passada.
+     *
+     * Regra por tipo PHP (nunca pelo conteúdo da string):
+     * - `int` e `float`: somados (resultado `float`).
+     * - Qualquer outro tipo, inclusive strings numéricas como CPF/CEP: maior valor do grupo.
+     * - `null`: ignorado (a coluna permanece no resultado como null se não houver outro valor).
      *
      * @param list<string> $groupingFields
      * @return list<array<string, mixed>>
+     * @throws InvalidArgumentException Quando uma coluna mistura valores numéricos reais e não numéricos,
+     *                                  ou quando uma soma produz resultado não finito.
      */
     private function accumulateDefaultGroups(array $groupingFields): array
     {
-        $groupedResult = [];
+        $groups = [];
         $groupingMap = array_flip($groupingFields);
         $fieldCount = count($groupingFields);
-
-        if ($fieldCount === 0) {
-            $groupRow = [];
-            foreach ($this->data as $item) {
-                foreach ($item as $key => $value) {
-                    if (is_numeric($value)) {
-                        $groupRow[$key] = isset($groupRow[$key]) ? $groupRow[$key] + (float)$value : (float)$value;
-                    } else {
-                        $groupRow[$key] = isset($groupRow[$key]) ? max($groupRow[$key], $value) : $value;
-                    }
-                }
-            }
-            return [$groupRow];
-        }
-
-        if ($fieldCount === 1) {
-            $singleField = $groupingFields[0];
-            foreach ($this->data as $item) {
-                $val = $item[$singleField] ?? null;
-                $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
-
-                if (!isset($groupedResult[$gk])) {
-                    $groupedResult[$gk] = [$singleField => $val];
-                }
-                $groupRow = &$groupedResult[$gk];
-
-                foreach ($item as $key => $value) {
-                    if (!isset($groupingMap[$key])) {
-                        if (is_numeric($value)) {
-                            $groupRow[$key] = isset($groupRow[$key]) ? $groupRow[$key] + (float)$value : (float)$value;
-                        } else {
-                            $groupRow[$key] = isset($groupRow[$key]) ? max($groupRow[$key], $value) : $value;
-                        }
-                    }
-                }
-            }
-            unset($groupRow);
-            return array_values($groupedResult);
-        }
+        $single = $groupingFields[0] ?? null;
 
         foreach ($this->data as $item) {
-            $groupHeader = [];
-            foreach ($groupingFields as $field) {
-                $groupHeader[$field] = $item[$field] ?? null;
+            // 1) Resolve o grupo (única parte que varia conforme o nº de campos)
+            if ($fieldCount === 1) {
+                $val = $item[$single] ?? null;
+                $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
+                if (!isset($groups[$gk])) {
+                    $groups[$gk] = [$single => $val];
+                }
+            } elseif ($fieldCount === 0) {
+                $gk = 0;
+                if (!isset($groups[0])) {
+                    $groups[0] = [];
+                }
+            } else {
+                $gk = $this->buildCompositeKey($item, $groupingFields);
+                if (!isset($groups[$gk])) {
+                    $header = [];
+                    foreach ($groupingFields as $f) {
+                        $header[$f] = $item[$f] ?? null;
+                    }
+                    $groups[$gk] = $header;
+                }
             }
-            $gk = $this->buildCompositeKey($item, $groupingFields);
 
-            if (!isset($groupedResult[$gk])) {
-                $groupedResult[$gk] = $groupHeader;
-            }
-            $groupRow = &$groupedResult[$gk];
+            // 2) Agrega as colunas que não são chave de grupo
+            $row = &$groups[$gk];
 
             foreach ($item as $key => $value) {
-                if (!isset($groupingMap[$key])) {
-                    if (is_numeric($value)) {
-                        $groupRow[$key] = isset($groupRow[$key]) ? $groupRow[$key] + (float)$value : (float)$value;
-                    } else {
-                        $groupRow[$key] = isset($groupRow[$key]) ? max($groupRow[$key], $value) : $value;
+                if (isset($groupingMap[$key])) {
+                    continue;
+                }
+
+                if (is_int($value) || is_float($value)) {
+                    $cur = $row[$key] ?? 0.0;
+                    if (!is_float($cur)) {
+                        throw new InvalidArgumentException(
+                            "groupBy: column '{$key}' mixes numeric and non-numeric values; use explicit aggregations."
+                        );
+                    }
+                    $row[$key] = $cur + $value;
+                } elseif ($value === null) {
+                    $row[$key] ??= null; // garante a coluna no resultado
+                } else {
+                    $cur = $row[$key] ?? null;
+                    if ($cur === null) {
+                        $row[$key] = $value;
+                    } elseif (is_float($cur)) {
+                        throw new InvalidArgumentException(
+                            "groupBy: column '{$key}' mixes numeric and non-numeric values; use explicit aggregations."
+                        );
+                    } elseif ($value > $cur) {
+                        $row[$key] = $value;
                     }
                 }
             }
         }
-        unset($groupRow);
+        unset($row);
 
-        return array_values($groupedResult);
+        // 3) Somas são os únicos floats não-chave: basta checar overflow (INF/NAN)
+        foreach ($groups as $g) {
+            foreach ($g as $col => $v) {
+                if (is_float($v) && !isset($groupingMap[$col]) && !is_finite($v)) {
+                    throw new InvalidArgumentException("groupBy: column '{$col}' produced a non-finite sum.");
+                }
+            }
+        }
+
+        return array_values($groups);
+    }
+
+    private function normalizeNumericAggregationValue(
+        mixed $value,
+        bool $strict,
+        string $operation,
+        ?string $field = null
+    ): int|float|null {
+        if ($value === null) {
+            return null;
+        }
+        if (is_int($value) || is_float($value)) {
+            return $value;
+        }
+        if (!$strict && is_string($value) && is_numeric($value)) {
+            return $value + 0;
+        }
+
+        $target = $field !== null ? " for field '{$field}'" : '';
+        throw new InvalidArgumentException("Invalid non-numeric value in {$operation}{$target}.");
     }
 
     /**
-     * Executa o agrupamento com agregações customizadas compiladas sem chamadas de método por linha.
+     * Executa o agrupamento com agregações compiladas, em uma única passada.
      *
      * @param list<string> $groupingFields
-     * @param list<array{0: int, 1: string, 2: string}> $compiledAggregations
-     * @param array<string, mixed> $aggInitTemplate
+     * @param list<array{0: int, 1: string, 2: string}> $specs [opCode, campoOrigem, campoSaida]
+     * @param array<string, mixed> $template Valores iniciais por campo de saída.
      * @return list<array<string, mixed>>
      */
     private function accumulateCustomGroups(
         array $groupingFields,
-        array $compiledAggregations,
-        array $aggInitTemplate,
-        bool $hasAvg
+        array $specs,
+        array $template,
+        bool $strict
     ): array {
-        /** @var array<array-key, array<string, mixed>> $groupedResult */
-        $groupedResult = [];
-        /** @var array<array-key, array<string, array{0: float, 1: int}>> $avgAccumulators */
-        $avgAccumulators = [];
+        $groups = [];
+        $avgCount = [];
+        $sumOuts = [];
+        $avgOuts = [];
+
+        foreach ($specs as [$op, , $out]) {
+            if ($op === self::AGG_SUM) {
+                $sumOuts[] = $out;
+            } elseif ($op === self::AGG_AVG) {
+                $avgOuts[] = $out;
+            }
+        }
+
         $fieldCount = count($groupingFields);
+        $single = $groupingFields[0] ?? null;
 
-        if ($fieldCount === 0) {
-            $gk = '0';
-            $groupedResult[$gk] = $aggInitTemplate;
-            $groupRow = &$groupedResult[$gk];
-
-            foreach ($this->data as $item) {
-                foreach ($compiledAggregations as [$opCode, $field, $fieldName]) {
-                    if ($opCode === 0) {
-                        $groupRow[$fieldName] += (float)($item[$field] ?? 0);
-                    } elseif ($opCode === 1) {
-                        $groupRow[$fieldName]++;
-                    } elseif ($opCode === 2) {
-                        $v = $item[$field] ?? null;
-                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? max($groupRow[$fieldName], $v) : $v;
-                    } elseif ($opCode === 3) {
-                        $v = $item[$field] ?? null;
-                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? min($groupRow[$fieldName], $v ?? $groupRow[$fieldName]) : $v;
-                    } elseif (!isset($avgAccumulators[$gk][$fieldName])) {
-                        $avgAccumulators[$gk][$fieldName] = [(float)($item[$field] ?? 0), 1];
-                    } else {
-                        $avgAccumulators[$gk][$fieldName][0] += (float)($item[$field] ?? 0);
-                        $avgAccumulators[$gk][$fieldName][1]++;
-                    }
-                }
-            }
-            unset($groupRow);
-        } elseif ($fieldCount === 1) {
-            $singleField = $groupingFields[0];
-            foreach ($this->data as $item) {
-                $val = $item[$singleField] ?? null;
+        foreach ($this->data as $item) {
+            // 1) Resolve o grupo (única parte que varia conforme o nº de campos)
+            if ($fieldCount === 1) {
+                $val = $item[$single] ?? null;
                 $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
-
-                if (!isset($groupedResult[$gk])) {
-                    $groupedResult[$gk] = array_replace([$singleField => $val], $aggInitTemplate);
+                if (!isset($groups[$gk])) {
+                    $groups[$gk] = array_replace([$single => $val], $template);
                 }
-                $groupRow = &$groupedResult[$gk];
-
-                foreach ($compiledAggregations as [$opCode, $field, $fieldName]) {
-                    if ($opCode === 0) {
-                        $groupRow[$fieldName] += (float)($item[$field] ?? 0);
-                    } elseif ($opCode === 1) {
-                        $groupRow[$fieldName]++;
-                    } elseif ($opCode === 2) {
-                        $v = $item[$field] ?? null;
-                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? max($groupRow[$fieldName], $v) : $v;
-                    } elseif ($opCode === 3) {
-                        $v = $item[$field] ?? null;
-                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? min($groupRow[$fieldName], $v ?? $groupRow[$fieldName]) : $v;
-                    } elseif (!isset($avgAccumulators[$gk][$fieldName])) {
-                        $avgAccumulators[$gk][$fieldName] = [(float)($item[$field] ?? 0), 1];
-                    } else {
-                        $avgAccumulators[$gk][$fieldName][0] += (float)($item[$field] ?? 0);
-                        $avgAccumulators[$gk][$fieldName][1]++;
-                    }
+            } elseif ($fieldCount === 0) {
+                $gk = 0;
+                if (!isset($groups[0])) {
+                    $groups[0] = $template;
                 }
-            }
-            unset($groupRow);
-        } else {
-            foreach ($this->data as $item) {
-                $groupHeader = [];
-                foreach ($groupingFields as $field) {
-                    $groupHeader[$field] = $item[$field] ?? null;
-                }
+            } else {
                 $gk = $this->buildCompositeKey($item, $groupingFields);
-
-                if (!isset($groupedResult[$gk])) {
-                    $groupedResult[$gk] = array_replace($groupHeader, $aggInitTemplate);
+                if (!isset($groups[$gk])) {
+                    $header = [];
+                    foreach ($groupingFields as $f) {
+                        $header[$f] = $item[$f] ?? null;
+                    }
+                    $groups[$gk] = array_replace($header, $template);
                 }
-                $groupRow = &$groupedResult[$gk];
+            }
 
-                foreach ($compiledAggregations as [$opCode, $field, $fieldName]) {
-                    if ($opCode === 0) {
-                        $groupRow[$fieldName] += (float)($item[$field] ?? 0);
-                    } elseif ($opCode === 1) {
-                        $groupRow[$fieldName]++;
-                    } elseif ($opCode === 2) {
-                        $v = $item[$field] ?? null;
-                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? max($groupRow[$fieldName], $v) : $v;
-                    } elseif ($opCode === 3) {
-                        $v = $item[$field] ?? null;
-                        $groupRow[$fieldName] = isset($groupRow[$fieldName]) ? min($groupRow[$fieldName], $v ?? $groupRow[$fieldName]) : $v;
-                    } elseif (!isset($avgAccumulators[$gk][$fieldName])) {
-                        $avgAccumulators[$gk][$fieldName] = [(float)($item[$field] ?? 0), 1];
-                    } else {
-                        $avgAccumulators[$gk][$fieldName][0] += (float)($item[$field] ?? 0);
-                        $avgAccumulators[$gk][$fieldName][1]++;
+            // 2) Agrega (corpo único, sem duplicação)
+            $row = &$groups[$gk];
+
+            foreach ($specs as [$op, $field, $out]) {
+                if ($op === self::AGG_COUNT_ALL) {
+                    $row[$out]++;
+                    continue;
+                }
+
+                $v = $item[$field] ?? null;
+                if ($v === null && !array_key_exists($field, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$field}' in groupBy aggregation.");
+                }
+
+                if ($op === self::AGG_SUM) {
+                    if (is_int($v) || is_float($v)) {
+                        $row[$out] += $v;
+                    } elseif ($v !== null) {
+                        $row[$out] += $this->normalizeNumericAggregationValue($v, $strict, 'groupBy sum', $field) ?? 0;
+                    }
+                } elseif ($op === self::AGG_COUNT) {
+                    // Semântica SQL: COUNT(campo) ignora null
+                    if ($v !== null) {
+                        $row[$out]++;
+                    }
+                } elseif ($op === self::AGG_MAX) {
+                    if ($v !== null && ($row[$out] === null || $v > $row[$out])) {
+                        $row[$out] = $v;
+                    }
+                } elseif ($op === self::AGG_MIN) {
+                    if ($v !== null && ($row[$out] === null || $v < $row[$out])) {
+                        $row[$out] = $v;
+                    }
+                } elseif ($v !== null) { // AGG_AVG
+                    $row[$out] += is_int($v) || is_float($v)
+                        ? $v
+                        : ($this->normalizeNumericAggregationValue($v, $strict, 'groupBy avg', $field) ?? 0);
+                    $avgCount[$out][$gk] = ($avgCount[$out][$gk] ?? 0) + 1;
+                }
+            }
+        }
+        unset($row);
+
+        // 3) Finalização: valida overflow dos totais e resolve as médias
+        if ($sumOuts !== [] || $avgOuts !== []) {
+            foreach ($groups as $gk => &$g) {
+                foreach ($sumOuts as $out) {
+                    if (!is_finite($g[$out])) {
+                        throw new InvalidArgumentException("groupBy sum field '{$out}' produced a non-finite result.");
                     }
                 }
+                foreach ($avgOuts as $out) {
+                    $c = $avgCount[$out][$gk] ?? 0;
+                    if ($c === 0) {
+                        $g[$out] = null;
+                        continue;
+                    }
+                    $avg = $g[$out] / $c;
+                    if (!is_finite($avg)) {
+                        throw new InvalidArgumentException("groupBy avg field '{$out}' produced a non-finite result.");
+                    }
+                    $g[$out] = (float) $avg;
+                }
             }
-            unset($groupRow);
+            unset($g);
         }
 
-        if ($hasAvg) {
-            $this->resolveGroupAverages($groupedResult, $avgAccumulators);
-        }
-
-        return array_values($groupedResult);
-    }
-
-    /**
-     * @param array<array-key, array<string, mixed>> $groupedResult
-     * @param array<array-key, array<string, array{0: float, 1: int}>> $avgAccumulators
-     */
-    private function resolveGroupAverages(array &$groupedResult, array $avgAccumulators): void
-    {
-        foreach ($avgAccumulators as $groupKey => $fields) {
-            foreach ($fields as $fieldName => [$sum, $count]) {
-                $groupedResult[$groupKey][$fieldName] = $count > 0 ? $sum / $count : null;
-            }
-        }
+        return array_values($groups);
     }
 
     private function getCallableParamCount(callable $callable): int

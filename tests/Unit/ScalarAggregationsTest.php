@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use HeliomarPM\LinqPHP\LinqPHP;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class ScalarAggregationsTest extends TestCase
@@ -14,6 +15,70 @@ class ScalarAggregationsTest extends TestCase
         ['id' => 4, 'name' => 'Teclado',  'category' => 'tech', 'price' => 350.00,  'qty' => 10],
         ['id' => 5, 'name' => 'Luminaria','category' => 'home', 'price' => 90.00,   'qty' => 0],
     ];
+
+    public static function strictModes(): array
+    {
+        return [
+            'permissive mode' => [false],
+            'strict mode' => [true],
+        ];
+    }
+
+    public static function invalidScalarInputs(): array
+    {
+        $invalidRows = [
+            'missing field' => [['other' => 1]],
+            'non-numeric value' => [['val' => 'invalid']],
+            'NAN value' => [['val' => NAN]],
+            'positive infinity' => [['val' => INF]],
+            'negative infinity' => [['val' => -INF]],
+        ];
+
+        $cases = [];
+        foreach ($invalidRows as $label => $rows) {
+            $cases["{$label}, permissive mode"] = [$rows, false];
+            $cases["{$label}, strict mode"] = [$rows, true];
+        }
+
+        return $cases;
+    }
+
+    public static function numericClosureCases(): array
+    {
+        return [
+            'sum, permissive mode' => ['sum', false],
+            'sum, strict mode' => ['sum', true],
+            'avg, permissive mode' => ['avg', false],
+            'avg, strict mode' => ['avg', true],
+        ];
+    }
+
+    public static function scalarOperations(): array
+    {
+        return [
+            'sum' => ['sum'],
+            'avg' => ['avg'],
+        ];
+    }
+
+    public static function invalidClosureResults(): array
+    {
+        $invalidValues = [
+            'non-numeric' => 'invalid',
+            'NAN' => NAN,
+            'positive infinity' => INF,
+            'negative infinity' => -INF,
+        ];
+        $cases = [];
+
+        foreach (['sum', 'avg'] as $operation) {
+            foreach ($invalidValues as $label => $value) {
+                $cases["{$operation}, {$label}"] = [$operation, $value];
+            }
+        }
+
+        return $cases;
+    }
 
     public function testCountWithoutPredicateReturnsTotalItems(): void
     {
@@ -59,16 +124,177 @@ class ScalarAggregationsTest extends TestCase
         $this->assertSame(0, LinqPHP::from([])->sum(fn($x) => $x['price']));
     }
 
-    public function testSumWithMissingOrNonNumericValues(): void
+    public function testSumTreatsNullAsZeroAndAcceptsNumericStringsByDefault(): void
     {
         $data = [
             ['val' => 10],
             ['val' => null],
-            ['val' => 'invalid'],
+            ['val' => '5'],
             ['val' => 25],
         ];
 
-        $this->assertEquals(35, LinqPHP::from($data)->sum('val'));
+        $this->assertEquals(40, LinqPHP::from($data)->sum('val'));
+    }
+
+    public function testSumTreatsNullAsZeroInStrictMode(): void
+    {
+        $data = [
+            ['val' => 10],
+            ['val' => null],
+            ['val' => 2.5],
+        ];
+
+        $this->assertSame(12.5, LinqPHP::from($data)->sum('val', strict: true));
+    }
+
+    public function testSumRejectsNumericStringsInStrictMode(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from([['val' => '5']])->sum('val', strict: true);
+    }
+
+    public function testAvgAcceptsNumericStringsByDefault(): void
+    {
+        $this->assertSame(3.0, LinqPHP::from([
+            ['val' => '2'],
+            ['val' => '4'],
+        ])->avg('val'));
+    }
+
+    public function testAvgRejectsNumericStringsInStrictMode(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from([['val' => '5']])->avg('val', strict: true);
+    }
+
+    #[DataProvider('strictModes')]
+    public function testAvgDiscardsNullInBothModes(bool $strict): void
+    {
+        $data = [
+            ['val' => 10],
+            ['val' => null],
+            ['val' => 20],
+        ];
+
+        $this->assertSame(15.0, LinqPHP::from($data)->avg('val', strict: $strict));
+    }
+
+    #[DataProvider('strictModes')]
+    public function testAvgReturnsNullWhenEveryValueIsNull(bool $strict): void
+    {
+        $this->assertNull(LinqPHP::from([['val' => null]])->avg('val', strict: $strict));
+    }
+
+    #[DataProvider('invalidScalarInputs')]
+    public function testSumRejectsMissingAndInvalidValuesInBothModes(array $rows, bool $strict): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from($rows)->sum('val', strict: $strict);
+    }
+
+    #[DataProvider('invalidScalarInputs')]
+    public function testAvgRejectsMissingAndInvalidValuesInBothModes(array $rows, bool $strict): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from($rows)->avg('val', strict: $strict);
+    }
+
+    public function testMinRejectsMissingField(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from([['other' => 1]])->min('val');
+    }
+
+    public function testMaxRejectsMissingField(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from([['other' => 1]])->max('val');
+    }
+
+    public function testSumClosureTreatsNullAsZero(): void
+    {
+        $this->assertSame(0, LinqPHP::from([['val' => null]])->sum(fn(array $row) => $row['val']));
+    }
+
+    public function testAvgClosureDiscardsNull(): void
+    {
+        $this->assertSame(10.0, LinqPHP::from([
+            ['val' => 10],
+            ['val' => null],
+        ])->avg(fn(array $row) => $row['val']));
+    }
+
+    #[DataProvider('invalidClosureResults')]
+    public function testScalarAggregationClosuresRejectInvalidResults(string $operation, mixed $value): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $collection = LinqPHP::from([['val' => $value]]);
+        if ($operation === 'sum') {
+            $collection->sum(fn(array $row) => $row['val']);
+            return;
+        }
+
+        $collection->avg(fn(array $row) => $row['val']);
+    }
+
+    #[DataProvider('numericClosureCases')]
+    public function testClosuresAcceptNumericStringsOnlyInPermissiveMode(string $operation, bool $strict): void
+    {
+        if ($strict) {
+            $this->expectException(InvalidArgumentException::class);
+        }
+
+        $collection = LinqPHP::from([['val' => '5']]);
+        $result = $operation === 'sum'
+            ? $collection->sum(fn(array $row) => $row['val'], strict: $strict)
+            : $collection->avg(fn(array $row) => $row['val'], strict: $strict);
+
+        if (!$strict) {
+            $this->assertEquals($operation === 'sum' ? 5 : 5.0, $result);
+        }
+    }
+
+    #[DataProvider('scalarOperations')]
+    public function testScalarAggregationClosuresPropagateExceptions(string $operation): void
+    {
+        $this->expectException(DomainException::class);
+
+        $collection = LinqPHP::from([['val' => 1]]);
+        if ($operation === 'sum') {
+            $collection->sum(fn(array $row) => throw new DomainException('closure failure'));
+            return;
+        }
+
+        $collection->avg(fn(array $row) => throw new DomainException('closure failure'));
+    }
+
+    public function testMinAndMaxPreserveExistingBehaviorForPresentNullValues(): void
+    {
+        $data = [
+            ['val' => 4],
+            ['val' => null],
+        ];
+
+        $this->assertSame(4, LinqPHP::from($data)->min('val'));
+        $this->assertSame(4, LinqPHP::from($data)->max('val'));
+    }
+
+    #[DataProvider('strictModes')]
+    public function testEmptyScalarAggregationsPreserveResults(bool $strict): void
+    {
+        $empty = LinqPHP::from([]);
+
+        $this->assertSame(0, $empty->sum('val', strict: $strict));
+        $this->assertNull($empty->avg('val', strict: $strict));
+        $this->assertNull($empty->min('val'));
+        $this->assertNull($empty->max('val'));
     }
 
     public function testAvgByFieldName(): void

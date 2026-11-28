@@ -4,7 +4,7 @@
 
   <a href="https://navto.me/heliomarpm" target="_blank"><img src="https://navto.me/assets/navigatetome-brand.png" width="32"/></a>
   ![CI Status](https://github.com/heliomarpm/linq-php/actions/workflows/ci.yml/badge.svg?branch=main)
-  [![CodeFactor][url-codefactor-badge]][url-codefactor]	
+  [![CodeFactor][url-codefactor-badge]][url-codefactor]
   [![Packagist Version][url-packagist-badge]][url-packagist]
   [![Packagist Downloads][url-packagist-downloads-badge]][url-packagist]
 </h1>
@@ -44,6 +44,7 @@ Se os dados ainda estão no banco, mantenha no SQL os filtros e operações que 
 
 ### Benchmark
 
+<!-- TODO: regenerar com `composer bench` e atualizar a imagem após as mudanças -->
 <img src="./bench-v2.4.0.png" alt="Benchmark" width="100%" />
 
 ## Requisitos
@@ -60,12 +61,12 @@ composer require heliomarpm/linq-php
 
 ## Como usar
 
-A classe LinqPHP utiliza uma interface fluida (method chaining). Todas as operações retornam a própria instância (exceto os métodos de saída `toArray` e `toObject`), permitindo encadear múltiplas transformações.
+A classe LinqPHP utiliza uma interface fluida (method chaining). Os **operadores intermediários** (filtragem, projeção, junções, conjuntos, agrupamento, ordenação e paginação) retornam a própria instância, permitindo encadear múltiplas transformações. Os **operadores terminais** (`toArray`, `toObject`, `first`, `count`, `sum`, `pluck`, `indexBy`, `chunk` etc.) encerram a cadeia e retornam o resultado.
 
-### Referência rápida da API (45 métodos públicos)
+### Referência rápida da API (46 métodos públicos)
 
 | Categoria | Métodos |
-|---|---|
+| --- | --- |
 | **Inicialização** | `__construct()`, `from()` |
 | **Filtragem** | `where()`, `whereIn()`, `whereNotIn()`, `whereBetween()`, `whereNull()`, `whereNotNull()` |
 | **Projeção e Unicidade** | `select()`, `distinct()` |
@@ -75,7 +76,7 @@ A classe LinqPHP utiliza uma interface fluida (method chaining). Todas as opera�
 | **Ordenação** | `orderBy()`, `orderByKey()`, `orderByDescending()` |
 | **Paginação e Fatiamento** | `skip()`, `take()`, `page()`, `chunk()` |
 | **Extração e Indexação** | `toArray()`, `toObject()`, `indexBy()`, `pluck()`, `first()`, `firstOrDefault()`, `last()`, `lastOrDefault()`, `single()`, `singleOrDefault()` |
-| **Verificação e Agregação** | `any()`, `all()`, `count()`, `sum()`, `avg()`, `min()`, `max()` |
+| **Verificação e Agregação** | `any()`, `all()`, `count()`, `countNotNull()`, `sum()`, `avg()`, `min()`, `max()` |
 | **Interfaces PHP** | `getIterator()` (`IteratorAggregate`), `jsonSerialize()` (`JsonSerializable`) |
 
 ### Inicialização
@@ -130,7 +131,7 @@ Aceita condições estruturadas no formato `['campo', 'operador', $valor]`, tupl
 #### Operadores Suportados
 
 | Categoria | Operador | Exemplo | Descrição |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **Igualdade** | `=`, `==` | `['status', '=', 'active']` | Igualdade ampla (`==`) |
 | | `===` | `['codigo', '===', 0]` | Igualdade estrita de tipo e valor (`===`) |
 | **Desigualdade** | `!=`, `<>` | `['status', '!=', 'inactive']` | Desigualdade ampla (`!=` ou `<>`) |
@@ -138,7 +139,7 @@ Aceita condições estruturadas no formato `['campo', 'operador', $valor]`, tupl
 | **Relacionais** | `>`, `>=` | `['age', '>=', 18]` | Maior que, maior ou igual a |
 | | `<`, `<=` | `['price', '<=', 100.0]` | Menor que, menor ou igual a |
 | **Intervalos** | `between` | `['price', 'between', [50.0, 150.0]]` | Intervalo fechado inclusivo (`min <= x && x <= max`) |
-| | `not between` | `['price', 'not between', [10.0, 50.0]]` | Fora do intervalo especificado (`x < min || x > max`) |
+| | `not between` | `['price', 'not between', [10.0, 50.0]]` | Fora do intervalo especificado (`x < min | | x > max`) |
 | **Listas / Sets** | `in` | `['role', 'in', ['admin', 'manager']]` | Pertence à lista (otimizado com **hashmap O(1)**) |
 | | `not in` | `['role', 'not in', ['banned', 'guest']]` | Não pertence à lista (**hashmap O(1)** negado) |
 | **Nulos** | `is null` | `['deleted_at', 'is null']` | Campo ausente ou `null` |
@@ -208,9 +209,9 @@ $result = LinqPHP::from($data)
 Selecione apenas as colunas desejadas, renomeie campos utilizando aliases ou misture ambos com a projeção híbrida.
 
 ```php
-// 1. Seleção simples de colunas
+// 1. Seleção simples de colunas (aceita string única ou lista)
 $result = LinqPHP::from($data)
-    ->select(['name', 'status'])
+    ->select(['name', 'status']) // ou ->select('name')
     ->toArray();
 
 // 2. Seleção com Aliases (renomeação de colunas)
@@ -255,10 +256,11 @@ $result = LinqPHP::from($data)
 
 > [!TIP]
 > **Performance e Modo Estrito (`strict`)**:
-> - **Zero Performance Penalty**: Em seleções tradicionais indexadas numericamente (`['name', 'status']`), o LinqPHP utiliza internamente `array_is_list()` nativo do PHP 8.1+ e executa o caminho direto em C com `array_intersect_key`, garantindo **zero degradação de performance**.
+>
+> - **Caminhos otimizados**: Em seleções por lista de colunas (`['name', 'status']`), o LinqPHP usa caminhos especializados para 1 a 4 colunas, sem o custo de resolver aliases ou closures por linha.
 > - **Preservação de Ordem**: As colunas no array de saída seguem rigorosamente a ordem em que foram declaradas no `select()`.
 > - **Modo Estrito**: Por padrão (`strict: false`), campos inexistentes na fonte são preenchidos com `null`. Ao usar `select(['campo1', 'campo2'], strict: true)`, uma `InvalidArgumentException` será lançada caso alguma chave não exista no registro.
-> - **`distinct(string)` é O(1)**: Ao passar uma coluna escalar, a chave é computada via `(string)$item[$column]`, eliminando `serialize()` e reduzindo uso de memória em até 80%.
+> - **`distinct(string)` evita `serialize()`**: Ao passar uma coluna escalar, o valor da coluna (`int` ou `string`) é usado diretamente como chave de hashmap, o que reduz tempo e memória em relação à deduplicação integral do registro.
 
 ### `join()` - União Relacional
 
@@ -311,7 +313,6 @@ $result = LinqPHP::from($users)
     ->toArray();
 ```
 
-
 ### `unionAll()` - Concatenação de Coleções
 
 Consolida múltiplos arrays em uma única coleção, preenchendo automaticamente com `null` colunas ausentes em registros heterogêneos.
@@ -332,23 +333,65 @@ $result = LinqPHP::from($produtosRegulares)
 
 ### `groupBy()` - Agrupamento e Agregação
 
-Agrupe dados e realize cálculos automáticos (`sum`, `max`, `min`, `count`, `avg`).
+Agrupe dados e calcule `sum`, `count`, `avg`, `min` e `max`. Os campos de saída podem ser renomeados com aliases no formato `['campo_origem' => 'alias']`.
 
 ```php
 $vendas = [
-    ['vendedor' => 'João', 'valor' => 100],
-    ['vendedor' => 'Maria', 'valor' => 200],
-    ['vendedor' => 'João', 'valor' => 150],
+    ['vendedor' => 'João',  'valor' => 100, 'desconto' => 10],
+    ['vendedor' => 'Maria', 'valor' => 200, 'desconto' => null],
+    ['vendedor' => 'João',  'valor' => 150, 'desconto' => null],
 ];
 
-// Agrupa por vendedor e soma os valores (suporta aliases ['origem' => 'alias'])
+// Agrupa por vendedor e soma os valores (suporta string única e aliases ['origem' => 'alias'])
 $result = LinqPHP::from($vendas)
     ->groupBy(['vendedor'], [
         'sum'   => ['valor' => 'total_vendido'],
-        'count' => ['vendedor' => 'qtd_vendas'],
+        'avg'   => ['valor' => 'ticket_medio'],
+        'count' => ['*' => 'qtd_vendas', 'desconto' => 'qtd_com_desconto'],
     ])
     ->toArray();
+
+// [
+//   ['vendedor' => 'João',  'total_vendido' => 250.0, 'ticket_medio' => 125.0, 'qtd_vendas' => 2, 'qtd_com_desconto' => 1],
+//   ['vendedor' => 'Maria', 'total_vendido' => 200.0, 'ticket_medio' => 200.0, 'qtd_vendas' => 1, 'qtd_com_desconto' => 0],
+// ]
 ```
+
+**Tratamento de `null` (alinhado ao SQL):**
+
+| Agregação | Comportamento com `null` |
+| --- | --- |
+| `sum`, `avg`, `min`, `max` | `null` é ignorado. Um grupo sem valores válidos retorna `null` em `avg`, `min` e `max`, e `0.0` em `sum` |
+| `count('*')` | Conta todas as linhas do grupo |
+| `count('campo')` | Conta apenas as linhas em que o campo **não é `null`** (equivale a `COUNT(campo)`) |
+
+**Regras adicionais:**
+
+- Campo ausente na linha lança `InvalidArgumentException` (exceto em `count('*')`).
+- O mesmo campo em duas operações, sem alias, recebe o sufixo da operação na saída (`valor_(sum)`, `valor_(max)`). Use aliases para nomes explícitos.
+- `sum` e `avg` aceitam strings numéricas (`'10'`, `'2.5'`). Com `strict: true`, aceitam somente `int` e `float`.
+- Totais de `sum` e `avg` que estouram para `INF` ou `NAN` lançam `InvalidArgumentException`.
+- Se ocorrer uma exceção, a coleção permanece como estava antes da chamada.
+- `groupBy([], [...])` (sem campos de grupo) produz uma única linha com os agregados globais.
+
+```php
+// strict: true rejeita strings numéricas em sum/avg
+$result = LinqPHP::from($vendas)
+    ->groupBy(['vendedor'], ['sum' => ['valor' => 'total']], strict: true)
+    ->toArray();
+```
+
+#### `groupBy()` sem agregações
+
+Quando nenhuma agregação é informada, cada coluna que não é chave de grupo é tratada **pelo tipo PHP do valor**, e nunca pelo conteúdo da string:
+
+| Valor da coluna | Resultado no grupo |
+| --- | --- |
+| `int` ou `float` | Soma (sempre `float`) |
+| Qualquer outro tipo, inclusive strings numéricas | Maior valor do grupo, preservando o valor original |
+| `null` | Ignorado (a coluna aparece como `null` se não houver outro valor) |
+
+Assim, documentos como CPF e CEP (`'01310100'`) mantêm os zeros à esquerda, em vez de serem somados como número. Uma coluna que mistura números reais e valores não numéricos lança `InvalidArgumentException`, e somas que resultam em `INF` ou `NAN` também. Para controle total (`count`, `avg`, `min`), informe as agregações.
 
 ### `orderBy()` e `orderByKey()` - Ordenação
 
@@ -385,9 +428,9 @@ $result = LinqPHP::from($data)
     ->orderBy(['name' => false, 'age' => true])
     ->toArray();
 
-// 7. Lista simples de campos (todos ASC por padrão)
+// 7. Lista simples de campos ou string única (todos ASC por padrão)
 $result = LinqPHP::from($data)
-    ->orderBy(['name', 'age'])
+    ->orderBy(['name', 'age']) // ou ->orderBy('name')
     ->toArray();
 
 // 8. Multi-critério combinando campos físicos e closures calculadas
@@ -399,8 +442,6 @@ $result = LinqPHP::from($vendas)
     ->toArray();
 ```
 
-
-
 > [!IMPORTANT]
 > **Ciclo de Vida em Memória e Encadeamento com `select()` e Aliases**:
 >
@@ -408,6 +449,7 @@ $result = LinqPHP::from($vendas)
 >
 > 1. **Boa Prática — Ordenar antes da projeção**:
 >    Ordene seus dados pela chave física de origem antes de renomeá-los para a saída:
+>
 >    ```php
 >    $result = LinqPHP::from($vendas)
 >        ->where(['status', '=', 'concluido'])
@@ -418,6 +460,7 @@ $result = LinqPHP::from($vendas)
 >
 > 2. **Ordenando após a projeção**:
 >    Se chamar o `orderBy` após o `select()`, você deve referenciar o **alias gerado**, pois o nome antigo não existe mais no registro:
+>
 >    ```php
 >    $result = LinqPHP::from($vendas)
 >        ->select(['id_venda' => 'Código Venda', 'valor' => 'Total'])
@@ -499,7 +542,7 @@ $nomes = LinqPHP::from($data)->pluck('name');
 $nomesPorId = LinqPHP::from($data)->pluck('name', 'id');
 //output: [1 => 'John', 2 => 'Jane', 3 => 'Bob']
 
-// 4. Agregações Escalares Rápidas (sum, avg, min, max, count)
+// 4. Agregações Escalares Rápidas (sum, avg, min, max, count, countNotNull)
 // Extração direta de métricas sem a necessidade de passar pela máquina de agrupamento:
 $totalVendas    = LinqPHP::from($vendas)->count();
 $vendasPagas    = LinqPHP::from($vendas)->count(fn($v) => $v['status'] === 'concluido');
@@ -510,6 +553,18 @@ $maiorEstoque   = LinqPHP::from($produtos)->max('estoque');
 
 // Suportam também closures dinâmicas calculadas:
 $faturamento    = LinqPHP::from($itens)->sum(fn($i) => $i['qtd'] * $i['preco']);
+
+// Valores null são ignorados em sum, avg, min e max (como no LINQ com tipos nullable e no SQL).
+// min, max e avg retornam null em coleção vazia ou sem valores válidos; sum retorna 0.
+// sum e avg aceitam strings numéricas; strict: true aceita somente int e float.
+$total          = LinqPHP::from($itens)->sum('qtd', strict: true);
+
+// Totais que estouram para INF/NAN lançam InvalidArgumentException:
+// LinqPHP::from([['v' => 1e308], ['v' => 1e308]])->sum('v'); // lança exceção
+
+// count() conta todos os elementos; countNotNull() conta somente os valores não nulos
+// de um campo (equivale a COUNT(campo) do SQL) e não altera a coleção:
+$comEmail       = LinqPHP::from($users)->countNotNull('email');
 
 // 5. Operadores complementares (single, singleOrDefault, indexBy, chunk, except, intersect)
 $unico          = LinqPHP::from($data)->single(fn($u) => $u['id'] === 1);
@@ -528,6 +583,20 @@ foreach ($consulta as $item) {      // aciona $consulta->getIterator()
 }
 ```
 
+---
+
+## Diferenças em relação ao LINQ do C #
+
+O LinqPHP se inspira na sintaxe do LINQ, mas adapta alguns comportamentos ao PHP e ao uso com arrays em memória:
+
+| Aspecto | LINQ (C#) | LinqPHP |
+| --- | --- | --- |
+| **Execução** | Adiada (*lazy*) e imutável | Imediata. Cada operador intermediário altera a coleção interna e devolve a mesma instância |
+| **Coleção vazia** | `Max`, `Min` e `Average` lançam `InvalidOperationException` (tipos não nullable) | `min`, `max` e `avg` retornam `null`; `sum` retorna `0` |
+| **Valores `null`** | `Sum`, `Average`, `Max` e `Min` ignoram `null` em tipos nullable | Igual: ignoram `null`. `count()` conta elementos; `countNotNull('campo')` conta valores não nulos |
+| **`groupBy`** | Retorna `IGrouping` com os elementos de cada grupo | Retorna linhas agregadas (estilo SQL), calculadas por `sum`, `count`, `avg`, `min` e `max` |
+| **Overflow em somas** | `Sum` de inteiros lança `OverflowException` | `int` é promovido a `float` pelo PHP; totais que resultam em `INF` ou `NAN` lançam `InvalidArgumentException` |
+| **Exceções** | `InvalidOperationException` | `UnderflowException`, `OverflowException` e `InvalidArgumentException` |
 
 ---
 
@@ -557,7 +626,7 @@ composer test
 # Executa testes com saída detalhada
 composer test:v
 
-# Executa benchmarks de performance do projeto (até 100.000 registros)
+# Executa benchmarks de performance do projeto
 composer bench
 
 # Executa benchmarks formais com PHPBench e relatório agregado
@@ -649,5 +718,3 @@ Sinta-se livre para utilizar, customizar e estender estas habilidades nos seus a
 <!-- other badges -->
 [url-codefactor]: https://www.codefactor.io/repository/github/heliomarpm/linq-php
 [url-codefactor-badge]: https://www.codefactor.io/repository/github/heliomarpm/linq-php/badge
-[url-deepscan]: https://deepscan.io/dashboard#view=project&tid=19612&pid=32077&bid=1043083
-[url-deepscan-badge]: https://deepscan.io/api/teams/19612/projects/32077/branches/1043083/badge/grade.svg

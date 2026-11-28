@@ -3,10 +3,59 @@
 declare(strict_types=1);
 
 use HeliomarPM\LinqPHP\LinqPHP;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class GroupByTest extends TestCase
 {
+    public static function numericAggregationOperations(): array
+    {
+        return [
+            'sum' => ['sum'],
+            'avg' => ['avg'],
+        ];
+    }
+
+    public static function strictModes(): array
+    {
+        return [
+            'permissive mode' => [false],
+            'strict mode' => [true],
+        ];
+    }
+
+    public static function missingAggregationFields(): array
+    {
+        return [
+            'sum' => ['sum'],
+            'avg' => ['avg'],
+            'min' => ['min'],
+            'max' => ['max'],
+            'count' => ['count'],
+        ];
+    }
+
+    public static function invalidNumericAggregations(): array
+    {
+        $invalidValues = [
+            'non-numeric' => 'invalid',
+            'NAN' => NAN,
+            'positive infinity' => INF,
+            'negative infinity' => -INF,
+        ];
+        $cases = [];
+
+        foreach (['sum', 'avg'] as $operation) {
+            foreach ($invalidValues as $label => $value) {
+                foreach ([false, true] as $strict) {
+                    $mode = $strict ? 'strict' : 'permissive';
+                    $cases["{$operation}, {$label}, {$mode}"] = [$operation, $value, $strict];
+                }
+            }
+        }
+
+        return $cases;
+    }
     public function testGroupBySum()
     {
         $data = [
@@ -259,5 +308,124 @@ class GroupByTest extends TestCase
         $this->assertSame(2.0, $result[1]['v']);
         $this->assertFalse($result[2]['tag']);
         $this->assertSame(4.0, $result[2]['v']);
+    }
+
+    public function testGroupByStrictAcceptsNumericStringsInPermissiveMode(): void
+    {
+        $data = [
+            ['g' => 'A', 'v' => '2'],
+            ['g' => 'A', 'v' => '4'],
+        ];
+
+        $result = LinqPHP::from($data)
+            ->groupBy(['g'], [
+                'sum' => ['v' => 'total'],
+                'avg' => ['v' => 'mean'],
+            ], strict: false)
+            ->toArray();
+
+        $this->assertSame(6.0, $result[0]['total']);
+        $this->assertSame(3.0, $result[0]['mean']);
+    }
+
+    #[DataProvider('numericAggregationOperations')]
+    public function testGroupByStrictRejectsNumericStringsForSumAndAvg(string $operation): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from([['g' => 'A', 'v' => '2']])
+            ->groupBy(['g'], [$operation => ['v']], strict: true);
+    }
+
+    public function testGroupByStrictDoesNotValidateMinMaxOrCountValues(): void
+    {
+        $data = [
+            ['g' => 'A', 'min_value' => 'alpha', 'max_value' => 'omega', 'count_value' => 'first'],
+            ['g' => 'A', 'min_value' => 'beta', 'max_value' => 'delta', 'count_value' => 'second'],
+        ];
+
+        $result = LinqPHP::from($data)
+            ->groupBy(['g'], [
+                'min' => ['min_value'],
+                'max' => ['max_value'],
+                'count' => ['count_value'],
+            ], strict: true)
+            ->toArray();
+
+        $this->assertSame('alpha', $result[0]['min_value']);
+        $this->assertSame('omega', $result[0]['max_value']);
+        $this->assertSame(2, $result[0]['count_value']);
+    }
+
+    #[DataProvider('strictModes')]
+    public function testGroupByNullSemanticsForSumAndAvg(bool $strict): void
+    {
+        $data = [
+            ['g' => 'A', 'v' => 10],
+            ['g' => 'A', 'v' => null],
+            ['g' => 'A', 'v' => 20],
+        ];
+
+        $result = LinqPHP::from($data)
+            ->groupBy(['g'], [
+                'sum' => ['v' => 'total'],
+                'avg' => ['v' => 'mean'],
+            ], strict: $strict)
+            ->toArray();
+
+        $this->assertSame(30.0, $result[0]['total']);
+        $this->assertSame(15.0, $result[0]['mean']);
+    }
+
+    #[DataProvider('strictModes')]
+    public function testGroupByAvgReturnsNullWhenEveryValueIsNull(bool $strict): void
+    {
+        $result = LinqPHP::from([
+            ['g' => 'A', 'v' => null],
+        ])
+            ->groupBy(['g'], ['avg' => ['v' => 'mean']], strict: $strict)
+            ->toArray();
+
+        $this->assertNull($result[0]['mean']);
+    }
+
+    #[DataProvider('strictModes')]
+    public function testGroupByStrictPreservesAutomaticAggregations(bool $strict): void
+    {
+        $data = [
+            ['g' => 'A', 'value' => 10, 'name' => 'first'],
+            ['g' => 'A', 'value' => 20, 'name' => 'second'],
+            ['g' => 'B', 'value' => 5, 'name' => 'third'],
+        ];
+
+        $expected = LinqPHP::from($data)->groupBy(['g'], [])->toArray();
+        $actual = LinqPHP::from($data)->groupBy(['g'], [], strict: $strict)->toArray();
+
+        $this->assertSame($expected, $actual);
+    }
+
+    #[DataProvider('missingAggregationFields')]
+    public function testGroupByRejectsMissingFieldsForEveryAggregation(string $operation): void
+    {
+        $data = [
+            ['g' => 'A', 'v' => 1],
+            ['g' => 'A'],
+        ];
+
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from($data)->groupBy(['g'], [$operation => ['missing']]);
+    }
+
+    #[DataProvider('invalidNumericAggregations')]
+    public function testGroupByRejectsInvalidNumericValuesForSumAndAvg(
+        string $operation,
+        mixed $value,
+        bool $strict
+    ): void {
+        $this->expectException(InvalidArgumentException::class);
+
+        LinqPHP::from([['g' => 'A', 'v' => $value]])
+            ->groupBy(['g'], [$operation => ['v']], strict: $strict);
     }
 }
