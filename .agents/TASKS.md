@@ -1,7 +1,7 @@
 # Tarefas do Projeto: LinqPHP
 
 > **Meta:** Elevar performance e confiabilidade do core com contratos explícitos e benchmarks reproduzíveis\
-> **Status:** em andamento | **Progresso:** 66/70 (94%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-27
+> **Status:** em andamento | **Progresso:** 67/70 (95%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-28
 
 ## Em progresso
 
@@ -12,12 +12,6 @@
 ## Backlog
 
 ### Média Prioridade
-
-- [ ] **T-067 · P2 · Validar testes, análise estática e benchmarks nos dois modos**
-  - Origem: `spec 001 / T-04`
-  - Dependências: T-064, T-066
-  - Referências: [Spec 001](../docs/specs/001-contrato-estrito-agregacoes.md), [composer.json](../composer.json), [benchmarks/](../benchmarks)
-  - Critérios de aceite: testes, análise estática e formatação passam; benchmark compara os modos legado e estrito e registra resultados por workload/operação; saídas preservam equivalência funcional e não escondem regressões.
 
 - [ ] **T-068 · P2 · Otimizar isoladamente gargalos confirmados por benchmark**
   - Origem: `spec 001 / T-05`
