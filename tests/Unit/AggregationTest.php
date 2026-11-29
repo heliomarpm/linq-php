@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace HeliomarPM\LinqPHP\Tests;
 
+use HeliomarPM\LinqPHP\JoinType;
 use HeliomarPM\LinqPHP\LinqPHP;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
@@ -12,8 +13,38 @@ use PHPUnit\Framework\TestCase;
  * Testes de agregações: sum, avg, min, max, countNotNull, groupBy (explícito e padrão).
  * Compatível com PHPUnit 9, 10 e 11 (sem attributes nem data providers).
  */
-final class LinqPHPAggregationTest extends TestCase
+final class AggregationTest extends TestCase
 {
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    /** @return list<array<string, mixed>> */
+    private function sales(): array
+    {
+        return [
+            ['seller' => 'ana', 'total' => 100, 'qty' => 2, 'discount' => 5, 'email' => 'a@x'],
+            ['seller' => 'ana', 'total' => 50.5, 'qty' => null, 'discount' => null, 'email' => null],
+            ['seller' => 'bob', 'total' => null, 'qty' => 4, 'discount' => null, 'email' => 'b@x'],
+            ['seller' => 'bob', 'total' => null, 'qty' => null, 'discount' => null, 'email' => null],
+        ];
+    }
+
+    /** @param list<array<string, mixed>> $rows */
+    private function indexBy(array $rows, string $key): array
+    {
+        $out = [];
+        foreach ($rows as $row) {
+            $out[(string) $row[$key]] = $row;
+        }
+        return $out;
+    }
+
+    private function col(string $field, array $values): array
+    {
+        return array_map(static fn($v) => [$field => $v], $values);
+    }
+
     // ------------------------------------------------------------------
     // sum()
     // ------------------------------------------------------------------
@@ -228,10 +259,10 @@ final class LinqPHPAggregationTest extends TestCase
         LinqPHP::from($this->col('v', [1]))->min('x');
     }
 
-
     // ------------------------------------------------------------------
     // countNotNull()
     // ------------------------------------------------------------------
+
     public function testCountNotNullCountsOnlyNonNullValues(): void
     {
         $this->assertSame(2, LinqPHP::from($this->col('v', [1, null, 'x', null]))->countNotNull('v'));
@@ -454,8 +485,11 @@ final class LinqPHPAggregationTest extends TestCase
     public function testGroupByMaxMinWithNegativesZeroAndNull(): void
     {
         $rows = [
-            ['g' => 'neg', 'v' => -5], ['g' => 'neg', 'v' => null], ['g' => 'neg', 'v' => -2],
-            ['g' => 'zero', 'v' => 0], ['g' => 'zero', 'v' => null],
+            ['g' => 'neg', 'v' => -5],
+            ['g' => 'neg', 'v' => null],
+            ['g' => 'neg', 'v' => -2],
+            ['g' => 'zero', 'v' => 0],
+            ['g' => 'zero', 'v' => null],
         ];
         $result = $this->indexBy(
             LinqPHP::from($rows)->groupBy(['g'], ['max' => ['v' => 'mx'], 'min' => ['v' => 'mn']])->toArray(),
@@ -473,10 +507,10 @@ final class LinqPHPAggregationTest extends TestCase
         $result = $this->indexBy(
             LinqPHP::from($this->sales())
                 ->groupBy(['seller'], [
-                    'sum'   => ['total' => 'soma'],
-                    'avg'   => ['qty' => 'media_qty'],
+                    'sum' => ['total' => 'soma'],
+                    'avg' => ['qty' => 'media_qty'],
                     'count' => ['*' => 'n'],
-                    'max'   => ['total' => 'maior'],
+                    'max' => ['total' => 'maior'],
                 ])
                 ->toArray(),
             'seller'
@@ -557,7 +591,7 @@ final class LinqPHPAggregationTest extends TestCase
     {
         $rows = [
             ['a' => 'x', 'b' => null, 'v' => 1],
-            ['a' => 'x', 'b' => '',   'v' => 2],
+            ['a' => 'x', 'b' => '', 'v' => 2],
             ['a' => 'x', 'b' => null, 'v' => 4],
         ];
         $result = LinqPHP::from($rows)->groupBy(['a', 'b'], ['sum' => ['v' => 's']])->toArray();
@@ -565,7 +599,7 @@ final class LinqPHPAggregationTest extends TestCase
         $this->assertSame(
             [
                 ['a' => 'x', 'b' => null, 's' => 5.0],
-                ['a' => 'x', 'b' => '',   's' => 2.0],
+                ['a' => 'x', 'b' => '', 's' => 2.0],
             ],
             $result
         );
@@ -618,8 +652,8 @@ final class LinqPHPAggregationTest extends TestCase
         ];
         $result = LinqPHP::from($rows)->groupBy(['dept'])->toArray();
 
-        $this->assertSame('01310100', $result[0]['cpf']);
         $this->assertCount(1, $result);
+        $this->assertSame('01310100', $result[0]['cpf']);
     }
 
     public function testDefaultGroupByPicksGreatestNumericStringPreservingLeadingZeros(): void
@@ -679,8 +713,11 @@ final class LinqPHPAggregationTest extends TestCase
     public function testDefaultGroupByNullBeforeAndAfterNumbersIsIgnored(): void
     {
         $rows = [
-            ['g' => 'a', 'v' => null], ['g' => 'a', 'v' => 5], ['g' => 'a', 'v' => null],
-            ['g' => 'b', 'v' => 7],    ['g' => 'b', 'v' => null],
+            ['g' => 'a', 'v' => null],
+            ['g' => 'a', 'v' => 5],
+            ['g' => 'a', 'v' => null],
+            ['g' => 'b', 'v' => 7],
+            ['g' => 'b', 'v' => null],
         ];
         $result = $this->indexBy(LinqPHP::from($rows)->groupBy(['g'])->toArray(), 'g');
 
@@ -728,33 +765,252 @@ final class LinqPHPAggregationTest extends TestCase
             $result
         );
     }
+
     // ------------------------------------------------------------------
-    // Helpers
+    // groupBy(): contadores internos do avg (não podem vazar no resultado)
     // ------------------------------------------------------------------
 
-    /** @return list<array<string, mixed>> */
-    private function sales(): array
+    public function testGroupByMultipleAvgFieldsKeepIndependentCounters(): void
+    {
+        $rows = [
+            ['g' => 'a', 'x' => 10, 'y' => null],
+            ['g' => 'a', 'x' => 20, 'y' => 4],
+            ['g' => 'a', 'x' => null, 'y' => 8],
+            ['g' => 'b', 'x' => null, 'y' => null],
+        ];
+        $result = LinqPHP::from($rows)->groupBy(['g'], ['avg' => ['x' => 'mx', 'y' => 'my']])->toArray();
+
+        $this->assertSame(
+            [
+                ['g' => 'a', 'mx' => 15.0, 'my' => 6.0],
+                ['g' => 'b', 'mx' => null, 'my' => null],
+            ],
+            $result
+        );
+    }
+
+    public function testGroupByAvgDoesNotLeakInternalCounterKeys(): void
+    {
+        $rows = [
+            ['a' => 'x', 'b' => 1, 'v' => 2],
+            ['a' => 'x', 'b' => 1, 'v' => 4],
+            ['a' => 'y', 'b' => 2, 'v' => 6],
+        ];
+
+        // chave composta
+        $composite = LinqPHP::from($rows)->groupBy(['a', 'b'], ['avg' => ['v' => 'm'], 'count' => ['*' => 'n']])->toArray();
+        foreach ($composite as $row) {
+            $this->assertSame(['a', 'b', 'm', 'n'], array_keys($row));
+        }
+
+        // sem campos de grupo
+        $global = LinqPHP::from($rows)->groupBy([], ['avg' => ['v' => 'm'], 'count' => ['*' => 'n']])->toArray();
+        $this->assertSame([['m' => 4.0, 'n' => 3]], $global);
+
+        // chave única
+        $single = LinqPHP::from($rows)->groupBy(['a'], ['avg' => ['v' => 'm'], 'count' => ['*' => 'n']])->toArray();
+        $this->assertSame([['a' => 'x', 'm' => 3.0, 'n' => 2], ['a' => 'y', 'm' => 6.0, 'n' => 1]], $single);
+    }
+
+    public function testGroupByAvgAcceptsNumericStringsWhenNotStrict(): void
+    {
+        $rows = [['g' => 'a', 'v' => '10'], ['g' => 'a', 'v' => '20']];
+        $result = LinqPHP::from($rows)->groupBy(['g'], ['avg' => ['v' => 'm'], 'count' => ['*' => 'n']])->toArray();
+
+        $this->assertSame([['g' => 'a', 'm' => 15.0, 'n' => 2]], $result);
+    }
+
+    public function testGroupByAvgNonNumericValueThrows(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        LinqPHP::from([['g' => 'a', 'v' => 'abc']])->groupBy(['g'], ['avg' => ['v' => 'm']]);
+    }
+
+    public function testGroupByAvgWithManyGroupsKeepsCountsPerGroup(): void
+    {
+        $rows = [];
+        for ($i = 0; $i < 300; $i++) {
+            $rows[] = ['g' => $i % 3, 'v' => $i % 3 === 0 ? null : 10 * ($i % 3)];
+        }
+        $result = $this->indexBy(
+            LinqPHP::from($rows)->groupBy(['g'], ['avg' => ['v' => 'm'], 'count' => ['v' => 'n']])->toArray(),
+            'g'
+        );
+
+        $this->assertNull($result['0']['m']);
+        $this->assertSame(0, $result['0']['n']);
+        $this->assertSame(10.0, $result['1']['m']);
+        $this->assertSame(100, $result['1']['n']);
+        $this->assertSame(20.0, $result['2']['m']);
+        $this->assertSame(100, $result['2']['n']);
+    }
+
+    // ------------------------------------------------------------------
+    // Atalhos com string: groupBy, select, orderBy e joins
+    // ------------------------------------------------------------------
+
+    public function testGroupByAcceptsASingleFieldAsString(): void
+    {
+        $result = LinqPHP::from($this->sales())->groupBy('seller', ['sum' => ['total' => 'soma']])->toArray();
+
+        $this->assertSame(
+            [['seller' => 'ana', 'soma' => 150.5], ['seller' => 'bob', 'soma' => 0.0]],
+            $result
+        );
+    }
+
+    public function testGroupByStringFieldOnTheCustomPath(): void
+    {
+        $result = LinqPHP::from($this->sales())
+            ->groupBy('seller', ['sum' => ['total' => 's'], 'count' => ['*' => 'n']])
+            ->toArray();
+
+        $this->assertSame(
+            [['seller' => 'ana', 's' => 150.5, 'n' => 2], ['seller' => 'bob', 's' => 0.0, 'n' => 2]],
+            $result
+        );
+    }
+
+    public function testDefaultGroupByAcceptsASingleFieldAsString(): void
+    {
+        $rows = [['dept' => 'a', 'v' => 1], ['dept' => 'a', 'v' => 2]];
+
+        $this->assertSame([['dept' => 'a', 'v' => 3.0]], LinqPHP::from($rows)->groupBy('dept')->toArray());
+    }
+
+    public function testGroupByAggregationsAcceptAFieldNameAsString(): void
+    {
+        $rows = [['g' => 'a', 'v' => 2, 'q' => 5], ['g' => 'a', 'v' => 3, 'q' => 9]];
+        $result = LinqPHP::from($rows)->groupBy('g', ['sum' => 'v', 'max' => 'q'])->toArray();
+
+        $this->assertSame([['g' => 'a', 'v' => 5.0, 'q' => 9]], $result);
+    }
+
+    public function testGroupByCountStarGivenAsString(): void
+    {
+        $rows = [['g' => 'a'], ['g' => 'a'], ['g' => 'b']];
+        $result = LinqPHP::from($rows)->groupBy('g', ['count' => '*'])->toArray();
+
+        $this->assertSame([['g' => 'a', '*' => 2], ['g' => 'b', '*' => 1]], $result);
+    }
+
+    public function testSelectAcceptsASingleColumnName(): void
+    {
+        $rows = [['id' => 1, 'name' => 'a', 'x' => 9], ['id' => 2, 'name' => 'b', 'x' => 8]];
+
+        $this->assertSame([['name' => 'a'], ['name' => 'b']], LinqPHP::from($rows)->select('name')->toArray());
+    }
+
+    public function testSelectSingleMissingColumnIsNullWhenNotStrict(): void
+    {
+        $result = LinqPHP::from([['id' => 1], ['id' => 2]])->select('nope')->toArray();
+
+        $this->assertSame([['nope' => null], ['nope' => null]], $result);
+    }
+
+    public function testSelectSingleMissingColumnThrowsWhenStrict(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        LinqPHP::from([['id' => 1]])->select('nope', strict: true);
+    }
+
+    public function testOrderByAcceptsASingleFieldName(): void
+    {
+        $rows = [['id' => 3], ['id' => 1], ['id' => 2]];
+        $result = LinqPHP::from($rows)->orderBy('id')->toArray();
+
+        $this->assertSame([['id' => 1], ['id' => 2], ['id' => 3]], $result);
+    }
+
+    public function testOrderByMissingFieldNameThrows(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        LinqPHP::from([['id' => 1]])->orderBy('nope');
+    }
+
+    /** @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>} */
+    private function joinFixtures(): array
     {
         return [
-            ['seller' => 'ana', 'total' => 100,  'qty' => 2,    'discount' => 5,    'email' => 'a@x'],
-            ['seller' => 'ana', 'total' => 50.5, 'qty' => null, 'discount' => null, 'email' => null],
-            ['seller' => 'bob', 'total' => null, 'qty' => 4,    'discount' => null, 'email' => 'b@x'],
-            ['seller' => 'bob', 'total' => null, 'qty' => null, 'discount' => null, 'email' => null],
+            [['id' => 1, 'n' => 'a'], ['id' => 2, 'n' => 'b']],
+            [['id' => 1, 'x' => 10], ['id' => 3, 'x' => 30]],
         ];
     }
 
-    /** @param list<array<string, mixed>> $rows */
-    private function indexBy(array $rows, string $key): array
+    public function testInnerJoinAcceptsASingleFieldName(): void
     {
-        $out = [];
-        foreach ($rows as $row) {
-            $out[(string)$row[$key]] = $row;
-        }
-        return $out;
+        [$left, $right] = $this->joinFixtures();
+
+        $this->assertSame(
+            [['id' => 1, 'n' => 'a', 'x' => 10]],
+            LinqPHP::from($left)->innerJoin($right, 'id')->toArray()
+        );
     }
 
-    private function col(string $field, array $values): array
+    public function testLeftJoinAcceptsASingleFieldName(): void
     {
-        return array_map(static fn($v) => [$field => $v], $values);
+        [$left, $right] = $this->joinFixtures();
+
+        $this->assertSame(
+            [['id' => 1, 'n' => 'a', 'x' => 10], ['id' => 2, 'n' => 'b', 'x' => null]],
+            LinqPHP::from($left)->leftJoin($right, 'id')->toArray()
+        );
+    }
+
+    public function testRightJoinAcceptsASingleFieldName(): void
+    {
+        [$left, $right] = $this->joinFixtures();
+
+        $this->assertSame(
+            [['id' => 1, 'n' => 'a', 'x' => 10], ['n' => null, 'id' => 3, 'x' => 30]],
+            LinqPHP::from($left)->rightJoin($right, 'id')->toArray()
+        );
+    }
+
+    public function testFullJoinAcceptsASingleFieldName(): void
+    {
+        [$left, $right] = $this->joinFixtures();
+
+        $this->assertSame(
+            [
+                ['id' => 1, 'n' => 'a', 'x' => 10],
+                ['id' => 2, 'n' => 'b', 'x' => null],
+                ['n' => null, 'id' => 3, 'x' => 30],
+            ],
+            LinqPHP::from($left)->fullJoin($right, 'id')->toArray()
+        );
+    }
+
+    public function testGenericJoinAcceptsAStringWithJoinType(): void
+    {
+        [$left, $right] = $this->joinFixtures();
+
+        $this->assertSame(
+            [['id' => 1, 'n' => 'a', 'x' => 10]],
+            LinqPHP::from($left)->join($right, JoinType::INNER, 'id')->toArray()
+        );
+    }
+
+    public function testJoinStringArrayAndMapFormsAreEquivalent(): void
+    {
+        [$left, $right] = $this->joinFixtures();
+
+        $asString = LinqPHP::from($left)->leftJoin($right, 'id')->toArray();
+        $asList = LinqPHP::from($left)->leftJoin($right, ['id'])->toArray();
+        $asMap = LinqPHP::from($left)->leftJoin($right, ['id' => 'id'])->toArray();
+
+        $this->assertSame($asString, $asList);
+        $this->assertSame($asString, $asMap);
+    }
+
+    public function testJoinWithDifferentFieldNamesStillWorks(): void
+    {
+        $users = [['id' => 1, 'course_id' => 10]];
+        $courses = [['id_course' => 10, 'name' => 'PHP']];
+
+        $this->assertSame(
+            [['id' => 1, 'course_id' => 10, 'id_course' => 10, 'name' => 'PHP']],
+            LinqPHP::from($users)->innerJoin($courses, ['course_id' => 'id_course'])->toArray()
+        );
     }
 }

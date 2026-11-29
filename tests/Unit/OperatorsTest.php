@@ -5,7 +5,7 @@ declare(strict_types=1);
 use HeliomarPM\LinqPHP\LinqPHP;
 use PHPUnit\Framework\TestCase;
 
-final class LinqPhase3OperatorsTest extends TestCase
+final class OperatorsTest extends TestCase
 {
     public function testImplementsCountableIteratorAggregateAndJsonSerializable(): void
     {
