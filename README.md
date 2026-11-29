@@ -209,9 +209,14 @@ $result = LinqPHP::from($data)
 Selecione apenas as colunas desejadas, renomeie campos utilizando aliases ou misture ambos com a projeção híbrida.
 
 ```php
-// 1. Seleção simples de colunas (aceita string única ou lista)
+// 1. Seleção simples de colunas
 $result = LinqPHP::from($data)
-    ->select(['name', 'status']) // ou ->select('name')
+    ->select(['name', 'status'])
+    ->toArray();
+
+// 1.1. Coluna única: basta informar o nome
+$nomes = LinqPHP::from($data)
+    ->select('name')
     ->toArray();
 
 // 2. Seleção com Aliases (renomeação de colunas)
@@ -299,6 +304,11 @@ $result = LinqPHP::from($users)
     ->fullJoin($courses, ['course_id' => 'id_course'])
     ->toArray();
 
+// Quando o campo tem o mesmo nome nas duas coleções, basta informar o nome
+$result = LinqPHP::from($pedidos)
+    ->innerJoin($clientes, 'cliente_id')
+    ->toArray();
+
 // Joins Múltiplos encadeados (Join Triplo)
 $result = LinqPHP::from($vendas)
     ->innerJoin($produtos, ['produto_id' => 'id_produto'])
@@ -356,6 +366,8 @@ $result = LinqPHP::from($vendas)
 //   ['vendedor' => 'Maria', 'total_vendido' => 200.0, 'ticket_medio' => 200.0, 'qtd_vendas' => 1, 'qtd_com_desconto' => 0],
 // ]
 ```
+
+**Atalhos:** com um único campo de grupo, a string basta (`groupBy('vendedor', [...])`). Em uma agregação sem alias, o campo também pode ser uma string: `'sum' => 'valor'` equivale a `'sum' => ['valor']` e mantém o nome `valor` na saída.
 
 **Tratamento de `null` (alinhado ao SQL):**
 
@@ -428,9 +440,9 @@ $result = LinqPHP::from($data)
     ->orderBy(['name' => false, 'age' => true])
     ->toArray();
 
-// 7. Lista simples de campos ou string única (todos ASC por padrão)
+// 7. Lista simples de campos (todos ASC por padrão)
 $result = LinqPHP::from($data)
-    ->orderBy(['name', 'age']) // ou ->orderBy('name')
+    ->orderBy(['name', 'age'])
     ->toArray();
 
 // 8. Multi-critério combinando campos físicos e closures calculadas
@@ -439,6 +451,11 @@ $result = LinqPHP::from($vendas)
         'categoria' => false,                              // ASC pelo campo 'categoria'
         [fn($v) => $v['valor'] * $v['desconto'], 'desc'], // DESC pelo valor do desconto calculado
     ])
+    ->toArray();
+
+// 9. Campo único com orderBy(): atalho para orderByKey('age')
+$result = LinqPHP::from($data)
+    ->orderBy('age')
     ->toArray();
 ```
 
