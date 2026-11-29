@@ -5,6 +5,21 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 
+# [2.4.0](https://github.com/heliomarpm/linq-php/compare/v2.3.0...v2.4.0) (2026-11-29)
+
+
+### Features
+
+* **core:** ✨ adicionar modo estrito, countNotNull e atalhos string ([f1845dd](https://github.com/heliomarpm/linq-php/commit/f1845dd4266f73ceaa5a479141f9fed0cea0699c))
+* **demo:** ✨ adicionar cenários da Fase 3 e reforçar sandbox ([5f098e8](https://github.com/heliomarpm/linq-php/commit/5f098e8a5d776318f2660443ed625464942891a4))
+* **linq:** ✨ aprimorar operadores, tipagem estrita e performance ([3e46d4f](https://github.com/heliomarpm/linq-php/commit/3e46d4f0bc95c9630e3211f6dab4ae3ced485b61))
+
+
+### Performance Improvements
+
+* **aggregations:** ⚡ otimizar strings numéricas e avgCount no groupBy ([dcac292](https://github.com/heliomarpm/linq-php/commit/dcac292949568eca67c0dd4eba83d55c154208ce))
+* **join:** ⚡ usar array_replace no join e documentar limites de memória ([6523404](https://github.com/heliomarpm/linq-php/commit/65234042b085c41e13383cd1c73514068c9dd23e))
+
 # [2.3.0](https://github.com/heliomarpm/linq-php/compare/v2.2.0...v2.3.0) (2026-10-30)
 
 
