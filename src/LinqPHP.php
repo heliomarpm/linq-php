@@ -1879,7 +1879,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      * ```php
      * $result = LinqPHP::from($data)->toObject();
      * echo $result->elapsedTime; // Output: 0.016000
-     * echo $result->memoryUsed; // Output: 12.50 KB
+     * echo $result->memoryUsed; // Output: 12.50 MD
      * echo $result->count; // Output: 10_000
      * echo $result->data; // Output: list<array<string, mixed>>
      * ```
@@ -3001,6 +3001,10 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     /**
      * Executa o agrupamento com agregações compiladas, em uma única passada.
      *
+     * Para `avg`, o contador de valores válidos de cada grupo fica numa chave interna da própria linha
+     * (`"\0n:<alias>"`), removida na finalização. Isso evita um array de contadores por grupo, que
+     * dobrava o consumo de memória em agrupamentos de alta cardinalidade.
+     *
      * @param list<string> $groupingFields
      * @param list<array{0: int, 1: string, 2: string}> $specs [opCode, campoOrigem, campoSaida]
      * @param array<string, mixed> $template Valores iniciais por campo de saída.
@@ -3013,8 +3017,6 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         bool $strict
     ): array {
         $groups = [];
-        /** @var array<array-key, array<string, int>> $avgCount */
-        $avgCount = [];
         $sumOuts = [];
         $avgOuts = [];
 
@@ -3026,8 +3028,12 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             }
         }
 
-        $hasAvg = $avgOuts !== [];
-        $avgCountTemplate = $hasAvg ? array_fill_keys($avgOuts, 0) : [];
+        // Contadores internos de avg (chave oculta por campo de saída)
+        $cntKeys = [];
+        foreach ($avgOuts as $avgOut) {
+            $cntKeys[$avgOut] = "\0n:" . $avgOut;
+            $template[$cntKeys[$avgOut]] = 0;
+        }
 
         $fieldCount = count($groupingFields);
         $single = $groupingFields[0] ?? null;
@@ -3039,17 +3045,11 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
                 if (!isset($groups[$gk])) {
                     $groups[$gk] = array_replace([$single => $val], $template);
-                    if ($hasAvg) {
-                        $avgCount[$gk] = $avgCountTemplate;
-                    }
                 }
             } elseif ($fieldCount === 0) {
                 $gk = 0;
                 if (!isset($groups[0])) {
                     $groups[0] = $template;
-                    if ($hasAvg) {
-                        $avgCount[0] = $avgCountTemplate;
-                    }
                 }
             } else {
                 $gk = $this->buildCompositeKey($item, $groupingFields);
@@ -3059,9 +3059,6 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                         $header[$f] = $item[$f] ?? null;
                     }
                     $groups[$gk] = array_replace($header, $template);
-                    if ($hasAvg) {
-                        $avgCount[$gk] = $avgCountTemplate;
-                    }
                 }
             }
 
@@ -3108,26 +3105,30 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                     } else {
                         throw new InvalidArgumentException("Invalid non-numeric value in groupBy avg for field '{$field}'.");
                     }
-                    $avgCount[$gk][$out]++;
+                    $row[$cntKeys[$out]]++;
                 }
             }
         }
         unset($row);
 
         // 3) Finalização: valida overflow dos totais e resolve as médias
-        if ($sumOuts !== [] || $hasAvg) {
-            foreach ($groups as $gk => &$g) {
+        if ($sumOuts !== [] || $avgOuts !== []) {
+            foreach ($groups as &$g) {
                 foreach ($sumOuts as $out) {
                     if (!is_finite($g[$out])) {
                         throw new InvalidArgumentException("groupBy sum field '{$out}' produced a non-finite result.");
                     }
                 }
                 foreach ($avgOuts as $out) {
-                    $c = $avgCount[$gk][$out];
+                    $ck = $cntKeys[$out];
+                    $c = $g[$ck];
+                    unset($g[$ck]);
+
                     if ($c === 0) {
                         $g[$out] = null;
                         continue;
                     }
+
                     $avg = $g[$out] / $c;
                     if (!is_finite($avg)) {
                         throw new InvalidArgumentException("groupBy avg field '{$out}' produced a non-finite result.");
