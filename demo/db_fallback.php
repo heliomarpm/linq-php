@@ -24,7 +24,7 @@ if (!class_exists(DB::class)) {
                 return null;
             }
 
-            if (self::$pdo === null) {
+            if (!self::$pdo instanceof PDO) {
                 self::$pdo = new PDO('sqlite:' . ($path ?? ':memory:'));
                 self::$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
                 self::$pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
@@ -36,7 +36,7 @@ if (!class_exists(DB::class)) {
         public static function execute(string $sql, array $params = []): bool
         {
             $pdo = self::sqlite();
-            if ($pdo !== null) {
+            if ($pdo instanceof PDO) {
                 $stmt = $pdo->prepare($sql);
 
                 return $stmt->execute($params);
@@ -60,7 +60,7 @@ if (!class_exists(DB::class)) {
         public static function query(string $sql, array $params = []): DbQueryResult
         {
             $pdo = self::sqlite();
-            if ($pdo !== null) {
+            if ($pdo instanceof PDO) {
                 $stmt = $pdo->prepare($sql);
                 $stmt->execute($params);
                 $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -81,7 +81,7 @@ if (!class_exists(DB::class)) {
 
     class DbQueryResult implements IteratorAggregate
     {
-        public function __construct(private array $rows) {}
+        public function __construct(private readonly array $rows) {}
 
         public function linq(): LinqPHP
         {
