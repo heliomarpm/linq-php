@@ -1,9 +1,9 @@
 .git
 .github
 .agents
+.vscode
 tests
 benchmarks
 phpunit.xml
 phpstan.neon
-*.png
 docs/adr
