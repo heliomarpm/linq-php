@@ -406,7 +406,11 @@ trait JoiningTrait
         $result = [];
         foreach ($this->data as $l) {
             $val = $l[$singleLeft] ?? null;
-            $key = is_int($val) || is_string($val) ? $val : ($val === null ? null : $this->encodeHashKey($val));
+            if (is_int($val) || is_string($val) || $val === null) {
+                $key = $val;
+            } else {
+                $key = $this->encodeHashKey($val);
+            }
 
             if ($key !== null && isset($rightIndex[$key])) {
                 foreach ($rightIndex[$key] as $r) {
@@ -423,7 +427,11 @@ trait JoiningTrait
 
         foreach ($joinData as $r) {
             $val = $r[$singleRight] ?? null;
-            $key = is_int($val) || is_string($val) ? $val : ($val === null ? null : $this->encodeHashKey($val));
+            if (is_int($val) || is_string($val) || $val === null) {
+                $key = $val;
+            } else {
+                $key = $this->encodeHashKey($val);
+            }
 
             if ($key === null || !isset($matchedRightKeys[$key])) {
                 $nullFill = count($r) === $rightKeysCount

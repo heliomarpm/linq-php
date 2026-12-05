@@ -167,7 +167,7 @@ trait FilteringTrait
      */
     public function whereNotIn(string $field, array $values, bool $caseSensitive = false): self
     {
-        return $this->where([$field, 'not in', $values], $caseSensitive);
+        return $this->where([$field, self::OP_NOT_IN, $values], $caseSensitive);
     }
 
     /**
@@ -205,7 +205,7 @@ trait FilteringTrait
      */
     public function whereNull(string $field): self
     {
-        return $this->where([$field, 'is null', null]);
+        return $this->where([$field, self::OP_IS_NULL, null]);
     }
 
     /**
@@ -223,7 +223,7 @@ trait FilteringTrait
      */
     public function whereNotNull(string $field): self
     {
-        return $this->where([$field, 'is not null', null]);
+        return $this->where([$field, self::OP_IS_NOT_NULL, null]);
     }
 
     /**
@@ -283,7 +283,7 @@ trait FilteringTrait
         $condCount = count($cond);
         if ($condCount === 2 && array_is_list($cond) && is_string($cond[0])) {
             $secondLower = is_string($cond[1]) ? strtolower(trim($cond[1])) : null;
-            if ($secondLower === 'is null' || $secondLower === 'is not null') {
+            if ($secondLower === self::OP_IS_NULL || $secondLower === self::OP_IS_NOT_NULL) {
                 $cond = [$cond[0], $secondLower, null];
                 $condCount = 3;
             } else {
@@ -299,10 +299,11 @@ trait FilteringTrait
         $val = $cond[2];
         $operator = strtolower(trim((string)$cond[1]));
 
-        if ($operator === 'between' || $operator === 'not between') {
-            if (!is_array($val) || count($val) !== 2 || !array_key_exists(0, $val) || !array_key_exists(1, $val)) {
-                throw new InvalidArgumentException("Operator '{$operator}' requires an array with exactly two bounds [min, max].");
-            }
+        if (
+            ($operator === 'between' || $operator === 'not between')
+            && (!is_array($val) || count($val) !== 2 || !array_key_exists(0, $val) || !array_key_exists(1, $val))
+        ) {
+            throw new InvalidArgumentException("Operator '{$operator}' requires an array with exactly two bounds [min, max].");
         }
 
         $shouldLower = !$caseSensitive && $operator !== '===' && $operator !== '!==';
@@ -323,7 +324,7 @@ trait FilteringTrait
             }
         }
 
-        if (($operator === 'in' || $operator === 'not in') && is_array($val)) {
+        if (($operator === 'in' || $operator === self::OP_NOT_IN) && is_array($val)) {
             $val = $this->buildInLookupMap($val);
         }
 
@@ -368,31 +369,42 @@ trait FilteringTrait
                 continue;
             }
 
-            if (is_array($condition)) {
-                $key = $condition[0];
-                $operator = $condition[1];
-                $value = $condition[2];
-                $needsLower = (bool)($condition[3] ?? false);
+            if (!is_array($condition)) {
+                continue;
+            }
 
-                $itemValue = $item[$key] ?? null;
-                if ($needsLower && is_string($itemValue)) {
-                    if (isset($lowerCache[$itemValue])) {
-                        $itemValue = $lowerCache[$itemValue];
-                    } else {
-                        if (count($lowerCache) > 2048) {
-                            $lowerCache = [];
-                        }
-                        $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
-                    }
-                }
+            $key = $condition[0];
+            $operator = $condition[1];
+            $value = $condition[2];
+            $needsLower = (bool)($condition[3] ?? false);
 
-                if (!$this->evaluateOperatorMatch($itemValue, $operator, $value)) {
-                    return false;
-                }
+            $itemValue = $item[$key] ?? null;
+            if ($needsLower && is_string($itemValue)) {
+                $itemValue = $this->resolveLowercasedValue($itemValue, $lowerCache);
+            }
+
+            if (!$this->evaluateOperatorMatch($itemValue, $operator, $value)) {
+                return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * @param array<string, string> $lowerCache
+     */
+    private function resolveLowercasedValue(string $itemValue, array &$lowerCache): string
+    {
+        if (isset($lowerCache[$itemValue])) {
+            return $lowerCache[$itemValue];
+        }
+
+        if (count($lowerCache) > 2048) {
+            $lowerCache = [];
+        }
+
+        return $lowerCache[$itemValue] = $this->toLower($itemValue);
     }
 
     private function evaluateOperatorMatch(mixed $itemValue, string $operator, mixed $value): bool
@@ -407,15 +419,15 @@ trait FilteringTrait
             '!=', '<>' => $itemValue != $value,
             '!==' => $itemValue !== $value,
             'in' => $this->evaluateIn($itemValue, $value),
-            'not in' => !$this->evaluateIn($itemValue, $value),
+            self::OP_NOT_IN => !$this->evaluateIn($itemValue, $value),
             'between' => is_array($value) && count($value) === 2
                 && $itemValue !== null
                 && $itemValue >= $value[0]
                 && $itemValue <= $value[1],
             'not between' => is_array($value) && count($value) === 2
                 && ($itemValue === null || $itemValue < $value[0] || $itemValue > $value[1]),
-            'is null' => $itemValue === null,
-            'is not null' => $itemValue !== null,
+            self::OP_IS_NULL => $itemValue === null,
+            self::OP_IS_NOT_NULL => $itemValue !== null,
             'startswith' => is_string($itemValue) && is_string($value) && str_starts_with($itemValue, $value),
             'endswith' => is_string($itemValue) && is_string($value) && str_ends_with($itemValue, $value),
             'contains' => is_string($itemValue) && is_string($value) && str_contains($itemValue, $value),
@@ -426,19 +438,12 @@ trait FilteringTrait
     private function evaluateIn(mixed $itemValue, mixed $value): bool
     {
         if (is_array($value) && isset($value['map'], $value['raw'])) {
-            if (!is_int($itemValue) && !is_string($itemValue)) {
+            if ((!is_int($itemValue) && !is_string($itemValue)) || !isset($value['map'][$itemValue])) {
                 return false;
             }
 
-            if (isset($value['map'][$itemValue])) {
-                if ($value['raw'][$value['map'][$itemValue]] === $itemValue) {
-                    return true;
-                }
-
-                return in_array($itemValue, $value['raw'], true);
-            }
-
-            return false;
+            return $value['raw'][$value['map'][$itemValue]] === $itemValue
+                || in_array($itemValue, $value['raw'], true);
         }
 
         return is_array($value) && in_array($itemValue, $value, true);
@@ -462,14 +467,14 @@ trait FilteringTrait
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             case '===':
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) === $value) {
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             case '!=':
             case '<>':
                 foreach ($this->data as $item) {
@@ -477,68 +482,72 @@ trait FilteringTrait
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             case '!==':
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) !== $value) {
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             case '>':
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) > $value) {
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             case '>=':
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) >= $value) {
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             case '<':
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) < $value) {
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             case '<=':
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) <= $value) {
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
-            case 'is null':
+                break;
+            case self::OP_IS_NULL:
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) === null) {
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
-            case 'is not null':
+                break;
+            case self::OP_IS_NOT_NULL:
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) !== null) {
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             case 'in':
-                return $this->filterSingleConditionIn($key, $value, false);
-            case 'not in':
-                return $this->filterSingleConditionIn($key, $value, true);
+                $filtered = $this->filterSingleConditionIn($key, $value, false);
+                break;
+            case self::OP_NOT_IN:
+                $filtered = $this->filterSingleConditionIn($key, $value, true);
+                break;
             default:
                 foreach ($this->data as $item) {
                     if ($this->evaluateOperatorMatch($item[$key] ?? null, $operator, $value)) {
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
         }
+
+        return $filtered;
     }
 
     /**
@@ -616,7 +625,7 @@ trait FilteringTrait
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             case '!=':
             case '<>':
                 foreach ($this->data as $item) {
@@ -635,7 +644,7 @@ trait FilteringTrait
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
             default:
                 foreach ($this->data as $item) {
                     $itemValue = $item[$key] ?? null;
@@ -653,7 +662,9 @@ trait FilteringTrait
                         $filtered[] = $item;
                     }
                 }
-                return $filtered;
+                break;
         }
+
+        return $filtered;
     }
 }

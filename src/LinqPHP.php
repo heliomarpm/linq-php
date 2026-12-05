@@ -31,6 +31,13 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     private const AGG_MIN = 3;
     private const AGG_AVG = 4;
     private const AGG_COUNT_ALL = 5;
+    private const OP_IS_NULL = 'is null';
+    private const OP_IS_NOT_NULL = 'is not null';
+    private const OP_NOT_IN = 'not in';
+    private const ERR_SELECT_STRICT_MISSING = 'Select strict mode error. Missing keys: ';
+    private const ERR_SORT_FIELD_MISSING = 'This field does not exist for sorting.';
+    private const ERR_COLLECTION_EMPTY = 'A coleção está vazia.';
+    private const ERR_PREDICATE_NO_MATCH = 'Nenhum elemento da coleção satisfaz o predicado.';
 
     private static ?bool $hasMbString = null;
 
@@ -230,23 +237,13 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return $value;
         }
 
-        if ($value === null) {
-            return "\0N";
-        }
-
-        if ($value === false) {
-            return "\0F";
-        }
-
-        if ($value === true) {
-            return "\0T";
-        }
-
-        if (is_float($value)) {
-            return (string)$value;
-        }
-
-        return serialize($value);
+        return match (true) {
+            $value === null => "\0N",
+            $value === false => "\0F",
+            $value === true => "\0T",
+            is_float($value) => (string)$value,
+            default => serialize($value),
+        };
     }
 
     private function toLower(string $str): string

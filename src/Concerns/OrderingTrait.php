@@ -59,7 +59,7 @@ trait OrderingTrait
         $data = array_column($this->data, $field);
 
         if ($data === []) {
-            throw new InvalidArgumentException('This field does not exist for sorting.');
+            throw new InvalidArgumentException(self::ERR_SORT_FIELD_MISSING);
         }
 
         if (!$isDesc) {
@@ -159,7 +159,7 @@ trait OrderingTrait
             } else {
                 $column = array_column($this->data, (string)$field);
                 if ($column === []) {
-                    throw new InvalidArgumentException('This field does not exist for sorting.');
+                    throw new InvalidArgumentException(self::ERR_SORT_FIELD_MISSING);
                 }
             }
 
@@ -214,7 +214,7 @@ trait OrderingTrait
             return array_map($fieldOrCallable, $this->data);
         }
 
-        throw new InvalidArgumentException('This field does not exist for sorting.');
+        throw new InvalidArgumentException(self::ERR_SORT_FIELD_MISSING);
     }
 
     /**

@@ -35,10 +35,6 @@ trait AggregationsTrait
      */
     public function firstOrDefault(?callable $predicate = null, mixed $default = null): mixed
     {
-        if ($this->data === []) {
-            return $default;
-        }
-
         if ($predicate === null) {
             $firstKey = array_key_first($this->data);
             return $firstKey !== null ? $this->data[$firstKey] : $default;
@@ -76,8 +72,8 @@ trait AggregationsTrait
 
         throw new UnderflowException(
             $predicate === null
-            ? 'A coleção está vazia.'
-            : 'Nenhum elemento da coleção satisfaz o predicado.'
+            ? self::ERR_COLLECTION_EMPTY
+            : self::ERR_PREDICATE_NO_MATCH
         );
     }
 
@@ -98,7 +94,7 @@ trait AggregationsTrait
     {
         $count = count($this->data);
         if ($count === 0) {
-            throw new UnderflowException('A coleção está vazia.');
+            throw new UnderflowException(self::ERR_COLLECTION_EMPTY);
         }
 
         if ($predicate === null) {
@@ -112,7 +108,7 @@ trait AggregationsTrait
             }
         }
 
-        throw new UnderflowException('Nenhum elemento da coleção satisfaz o predicado.');
+        throw new UnderflowException(self::ERR_PREDICATE_NO_MATCH);
     }
 
     /**
@@ -133,12 +129,8 @@ trait AggregationsTrait
     public function lastOrDefault(?callable $predicate = null, mixed $default = null): mixed
     {
         $count = count($this->data);
-        if ($count === 0) {
-            return $default;
-        }
-
         if ($predicate === null) {
-            return $this->data[$count - 1];
+            return $count > 0 ? $this->data[$count - 1] : $default;
         }
 
         for ($i = $count - 1; $i >= 0; $i--) {
@@ -172,7 +164,7 @@ trait AggregationsTrait
         if ($predicate === null) {
             $count = count($this->data);
             if ($count === 0) {
-                throw new UnderflowException('A coleção está vazia.');
+                throw new UnderflowException(self::ERR_COLLECTION_EMPTY);
             }
             if ($count > 1) {
                 throw new OverflowException('A coleção contém mais de um elemento.');
@@ -191,7 +183,7 @@ trait AggregationsTrait
         }
 
         if (!$found) {
-            throw new UnderflowException('Nenhum elemento da coleção satisfaz o predicado.');
+            throw new UnderflowException(self::ERR_PREDICATE_NO_MATCH);
         }
 
         return $match;
@@ -414,33 +406,9 @@ trait AggregationsTrait
             return null;
         }
 
-        $min = null;
-
-        if ($this->isCallableObjectOrArray($field)) {
-            foreach ($this->data as $item) {
-                $v = $field($item);
-                if ($v !== null && ($min === null || $v < $min)) {
-                    $min = $v;
-                }
-            }
-            return $min;
-        }
-
-        $name = (string)$field;
-        foreach ($this->data as $item) {
-            $v = $item[$name] ?? null;
-            if ($v === null) {
-                if (!array_key_exists($name, $item)) {
-                    throw new InvalidArgumentException("Missing field '{$name}' in min aggregation.");
-                }
-                continue;
-            }
-            if ($min === null || $v < $min) {
-                $min = $v;
-            }
-        }
-
-        return $min;
+        return $this->isCallableObjectOrArray($field)
+            ? $this->minWithCallable($field)
+            : $this->minByField((string)$field);
     }
 
     /**
@@ -461,33 +429,9 @@ trait AggregationsTrait
             return null;
         }
 
-        $max = null;
-
-        if ($this->isCallableObjectOrArray($field)) {
-            foreach ($this->data as $item) {
-                $v = $field($item);
-                if ($v !== null && ($max === null || $v > $max)) {
-                    $max = $v;
-                }
-            }
-            return $max;
-        }
-
-        $name = (string)$field;
-        foreach ($this->data as $item) {
-            $v = $item[$name] ?? null;
-            if ($v === null) {
-                if (!array_key_exists($name, $item)) {
-                    throw new InvalidArgumentException("Missing field '{$name}' in max aggregation.");
-                }
-                continue;
-            }
-            if ($max === null || $v > $max) {
-                $max = $v;
-            }
-        }
-
-        return $max;
+        return $this->isCallableObjectOrArray($field)
+            ? $this->maxWithCallable($field)
+            : $this->maxByField((string)$field);
     }
 
     private function sumWithCallable(callable $field, bool $strict): int|float
@@ -590,5 +534,73 @@ trait AggregationsTrait
         }
 
         return $n > 0 ? (float)($total / $n) : null;
+    }
+
+    private function minWithCallable(callable $field): mixed
+    {
+        $min = null;
+
+        foreach ($this->data as $item) {
+            $v = $field($item);
+            if ($v !== null && ($min === null || $v < $min)) {
+                $min = $v;
+            }
+        }
+
+        return $min;
+    }
+
+    private function minByField(string $name): mixed
+    {
+        $min = null;
+
+        foreach ($this->data as $item) {
+            $v = $item[$name] ?? null;
+            if ($v === null) {
+                if (!array_key_exists($name, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$name}' in min aggregation.");
+                }
+                continue;
+            }
+            if ($min === null || $v < $min) {
+                $min = $v;
+            }
+        }
+
+        return $min;
+    }
+
+    private function maxWithCallable(callable $field): mixed
+    {
+        $max = null;
+
+        foreach ($this->data as $item) {
+            $v = $field($item);
+            if ($v !== null && ($max === null || $v > $max)) {
+                $max = $v;
+            }
+        }
+
+        return $max;
+    }
+
+    private function maxByField(string $name): mixed
+    {
+        $max = null;
+
+        foreach ($this->data as $item) {
+            $v = $item[$name] ?? null;
+            if ($v === null) {
+                if (!array_key_exists($name, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$name}' in max aggregation.");
+                }
+                continue;
+            }
+            if ($max === null || $v > $max) {
+                $max = $v;
+            }
+        }
+
+        return $max;
     }
 }

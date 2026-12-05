@@ -103,40 +103,14 @@ trait ProjectionTrait
      */
     public function distinct(string|callable|null $keySelector = null): self
     {
-        $seenItems = [];
-        $resultItems = [];
-
         if (is_string($keySelector)) {
-            // Fast-path: deduplicação por coluna escalar — O(1) via lookup direto sem colisão null/''/false
-            foreach ($this->data as $item) {
-                $val = $item[$keySelector] ?? null;
-                $key = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
-                if (!isset($seenItems[$key])) {
-                    $seenItems[$key] = true;
-                    $resultItems[] = $item;
-                }
-            }
+            $this->data = $this->distinctByColumn($keySelector);
         } elseif ($this->isCallableObjectOrArray($keySelector)) {
-            // Deduplicação por closure projetora de chave
-            foreach ($this->data as $item) {
-                $key = $this->encodeHashKey($keySelector($item));
-                if (!isset($seenItems[$key])) {
-                    $seenItems[$key] = true;
-                    $resultItems[] = $item;
-                }
-            }
+            $this->data = $this->distinctByCallable($keySelector);
         } else {
-            // Fallback integral: deduplicação completa do registro via serialize()
-            foreach ($this->data as $item) {
-                $itemHash = serialize($item);
-                if (!isset($seenItems[$itemHash])) {
-                    $seenItems[$itemHash] = true;
-                    $resultItems[] = $item;
-                }
-            }
+            $this->data = $this->distinctFullRow();
         }
 
-        $this->data = $resultItems;
         return $this;
     }
 
@@ -424,49 +398,9 @@ trait ProjectionTrait
         $selCount = count($selectors);
 
         if (!$strict) {
-            if ($selCount === 1 && is_string($selectors[0])) {
-                $c0 = $selectors[0];
-                $resultItems = [];
-                foreach ($this->data as $item) {
-                    $resultItems[] = [$c0 => $item[$c0] ?? null];
-                }
-                return $resultItems;
-            }
-
-            if ($selCount === 2 && is_string($selectors[0]) && is_string($selectors[1])) {
-                [$c0, $c1] = $selectors;
-                $resultItems = [];
-                foreach ($this->data as $item) {
-                    $resultItems[] = [$c0 => $item[$c0] ?? null, $c1 => $item[$c1] ?? null];
-                }
-                return $resultItems;
-            }
-
-            if ($selCount === 3 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2])) {
-                [$c0, $c1, $c2] = $selectors;
-                $resultItems = [];
-                foreach ($this->data as $item) {
-                    $resultItems[] = [
-                        $c0 => $item[$c0] ?? null,
-                        $c1 => $item[$c1] ?? null,
-                        $c2 => $item[$c2] ?? null,
-                    ];
-                }
-                return $resultItems;
-            }
-
-            if ($selCount === 4 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2]) && is_string($selectors[3])) {
-                [$c0, $c1, $c2, $c3] = $selectors;
-                $resultItems = [];
-                foreach ($this->data as $item) {
-                    $resultItems[] = [
-                        $c0 => $item[$c0] ?? null,
-                        $c1 => $item[$c1] ?? null,
-                        $c2 => $item[$c2] ?? null,
-                        $c3 => $item[$c3] ?? null,
-                    ];
-                }
-                return $resultItems;
+            $unrolled = $this->selectColumnListUnrolled($selectors, $selCount);
+            if ($unrolled !== null) {
+                return $unrolled;
             }
         }
 
@@ -485,7 +419,7 @@ trait ProjectionTrait
             foreach ($this->data as $item) {
                 if (!array_key_exists($col, $item)) {
                     throw new InvalidArgumentException(
-                        'Select strict mode error. Missing keys: ' . $col
+                        self::ERR_SELECT_STRICT_MISSING . $col
                     );
                 }
                 $resultItems[] = [$col => $item[$col]];
@@ -496,7 +430,7 @@ trait ProjectionTrait
                 $missingKeys = array_diff_key($selectorKeys, $item);
                 if ($missingKeys !== []) {
                     throw new InvalidArgumentException(
-                        'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
+                        self::ERR_SELECT_STRICT_MISSING . implode(', ', array_keys($missingKeys))
                     );
                 }
 
@@ -513,6 +447,52 @@ trait ProjectionTrait
                     $row[$col] = $item[$col] ?? null;
                 }
                 $resultItems[] = $row;
+            }
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @param list<mixed> $selectors
+     * @return list<array<string, mixed>>|null
+     */
+    private function selectColumnListUnrolled(array $selectors, int $selCount): ?array
+    {
+        $resultItems = null;
+
+        if ($selCount === 1 && is_string($selectors[0])) {
+            $c0 = $selectors[0];
+            $resultItems = [];
+            foreach ($this->data as $item) {
+                $resultItems[] = [$c0 => $item[$c0] ?? null];
+            }
+        } elseif ($selCount === 2 && is_string($selectors[0]) && is_string($selectors[1])) {
+            [$c0, $c1] = $selectors;
+            $resultItems = [];
+            foreach ($this->data as $item) {
+                $resultItems[] = [$c0 => $item[$c0] ?? null, $c1 => $item[$c1] ?? null];
+            }
+        } elseif ($selCount === 3 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2])) {
+            [$c0, $c1, $c2] = $selectors;
+            $resultItems = [];
+            foreach ($this->data as $item) {
+                $resultItems[] = [
+                    $c0 => $item[$c0] ?? null,
+                    $c1 => $item[$c1] ?? null,
+                    $c2 => $item[$c2] ?? null,
+                ];
+            }
+        } elseif ($selCount === 4 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2]) && is_string($selectors[3])) {
+            [$c0, $c1, $c2, $c3] = $selectors;
+            $resultItems = [];
+            foreach ($this->data as $item) {
+                $resultItems[] = [
+                    $c0 => $item[$c0] ?? null,
+                    $c1 => $item[$c1] ?? null,
+                    $c2 => $item[$c2] ?? null,
+                    $c3 => $item[$c3] ?? null,
+                ];
             }
         }
 
@@ -546,7 +526,7 @@ trait ProjectionTrait
                 $missingKeys = array_diff_key($origKeysFlip, $item);
                 if ($missingKeys !== []) {
                     throw new InvalidArgumentException(
-                        'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
+                        self::ERR_SELECT_STRICT_MISSING . implode(', ', array_keys($missingKeys))
                     );
                 }
 
@@ -653,7 +633,7 @@ trait ProjectionTrait
                 $missingKeys = array_diff_key($origKeysFlip, $item);
                 if ($missingKeys !== []) {
                     throw new InvalidArgumentException(
-                        'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
+                        self::ERR_SELECT_STRICT_MISSING . implode(', ', array_keys($missingKeys))
                     );
                 }
 
@@ -681,6 +661,64 @@ trait ProjectionTrait
                 }
             }
             $resultItems[] = $selectedItem;
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function distinctByColumn(string $keySelector): array
+    {
+        $seenItems = [];
+        $resultItems = [];
+
+        foreach ($this->data as $item) {
+            $val = $item[$keySelector] ?? null;
+            $key = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
+            if (!isset($seenItems[$key])) {
+                $seenItems[$key] = true;
+                $resultItems[] = $item;
+            }
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function distinctByCallable(callable $keySelector): array
+    {
+        $seenItems = [];
+        $resultItems = [];
+
+        foreach ($this->data as $item) {
+            $key = $this->encodeHashKey($keySelector($item));
+            if (!isset($seenItems[$key])) {
+                $seenItems[$key] = true;
+                $resultItems[] = $item;
+            }
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function distinctFullRow(): array
+    {
+        $seenItems = [];
+        $resultItems = [];
+
+        foreach ($this->data as $item) {
+            $itemHash = serialize($item);
+            if (!isset($seenItems[$itemHash])) {
+                $seenItems[$itemHash] = true;
+                $resultItems[] = $item;
+            }
         }
 
         return $resultItems;
