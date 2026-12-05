@@ -124,7 +124,6 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
         $unionData = $this->normalizeCollection($unionData);
 
-        // Fast-path: verificar se ambas as coleções possuem o mesmo esquema de chaves
         $firstLeft = reset($this->data);
         $firstRight = reset($unionData);
 
@@ -134,60 +133,17 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
             if ($leftKeys === $rightKeys && $leftKeys !== []) {
                 $keyCount = count($leftKeys);
-                $isIdentical = true;
-
-                // Verificação rápida de homogeneidade em ambas as coleções
-                foreach ($this->data as $row) {
-                    if (!is_array($row) || count($row) !== $keyCount || array_keys($row) !== $leftKeys) {
-                        $isIdentical = false;
-                        break;
-                    }
-                }
-
-                if ($isIdentical) {
-                    foreach ($unionData as $row) {
-                        if (!is_array($row) || count($row) !== $keyCount || array_keys($row) !== $leftKeys) {
-                            $isIdentical = false;
-                            break;
-                        }
-                    }
-                }
-
-                if ($isIdentical) {
+                if (
+                    $this->hasUniformKeys($this->data, $leftKeys, $keyCount)
+                    && $this->hasUniformKeys($unionData, $leftKeys, $keyCount)
+                ) {
                     $this->data = array_merge($this->data, $unionData);
                     return $this;
                 }
             }
         }
 
-        // Caminho heterogêneo: coleta todas as chaves existentes
-        $allKeys = [];
-
-        foreach ($this->data as $row) {
-            foreach ($row as $key => $_) {
-                $allKeys[$key] = true;
-            }
-        }
-
-        foreach ($unionData as $row) {
-            foreach ($row as $key => $_) {
-                $allKeys[$key] = true;
-            }
-        }
-
-        // Pré-computa o molde nulo uma única vez (eliminando alocações repetitivas por linha)
-        $nullTemplate = array_fill_keys(array_keys($allKeys), null);
-        $result = [];
-
-        foreach ($this->data as $row) {
-            $result[] = array_replace($nullTemplate, $row);
-        }
-
-        foreach ($unionData as $row) {
-            $result[] = array_replace($nullTemplate, $row);
-        }
-
-        $this->data = $result;
+        $this->data = $this->mergeHeterogeneousCollections($this->data, $unionData);
         return $this;
     }
 
@@ -221,205 +177,28 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      */
     public function join(array $joinData, JoinType $joinType, string|array $relatedFields): self
     {
-        if (is_string($relatedFields)) {
-            $relatedFields = [$relatedFields];
-        }
+        [$leftFields, $rightFields] = $this->normalizeJoinFields($relatedFields);
 
-        // Normaliza: ['id', 'x' => 'y'] → ['id'=>'id','x'=>'y']
-        $leftFields = [];
-        $rightFields = [];
-
-        foreach ($relatedFields as $l => $r) {
-            if (is_int($l)) {
-                $leftFields[] = $r;
-                $rightFields[] = $r;
-            } else {
-                $leftFields[] = $l;
-                $rightFields[] = $r;
-            }
-        }
-
-        // ============================
-        // Fast-path para chave simples (sem branches de tipo de chave dentro do loop)
-        // ============================
         if (count($rightFields) === 1 && count($leftFields) === 1) {
             $singleRight = $rightFields[0];
             $singleLeft = $leftFields[0];
-
-            $rightIndex = [];
-            foreach ($joinData as $r) {
-                $val = $r[$singleRight] ?? null;
-                if (is_int($val) || is_string($val)) {
-                    $rightIndex[$val][] = $r;
-                } elseif ($val !== null) {
-                    $rightIndex[$this->encodeHashKey($val)][] = $r;
-                }
-            }
-
-            $result = [];
+            $rightIndex = $this->indexJoinRightSingleKey($joinData, $singleRight);
 
             if ($joinType === JoinType::INNER) {
-                foreach ($this->data as $l) {
-                    $val = $l[$singleLeft] ?? null;
-                    if (is_int($val) || is_string($val)) {
-                        if (isset($rightIndex[$val])) {
-                            foreach ($rightIndex[$val] as $r) {
-                                $result[] = array_replace($l, $r);
-                            }
-                        }
-                    } elseif ($val !== null) {
-                        $key = $this->encodeHashKey($val);
-                        if (isset($rightIndex[$key])) {
-                            foreach ($rightIndex[$key] as $r) {
-                                $result[] = array_replace($l, $r);
-                            }
-                        }
-                    }
-                }
-
-                $this->data = $result;
+                $this->data = $this->joinSingleKeyInner($rightIndex, $singleLeft);
                 return $this;
             }
-
-            $rightKeys = $joinData !== [] ? array_keys($joinData[0]) : [];
-            $leftKeysSample = $this->data !== [] ? array_keys($this->data[0]) : [];
-            $leftKeysCount = count($leftKeysSample);
-            $rightNullTemplate = $joinData !== []
-                ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
-                : [];
 
             if ($joinType === JoinType::LEFT) {
-                foreach ($this->data as $l) {
-                    $val = $l[$singleLeft] ?? null;
-                    if (is_int($val) || is_string($val)) {
-                        if (isset($rightIndex[$val])) {
-                            foreach ($rightIndex[$val] as $r) {
-                                $result[] = array_replace($l, $r);
-                            }
-                            continue;
-                        }
-                    } elseif ($val !== null) {
-                        $key = $this->encodeHashKey($val);
-                        if (isset($rightIndex[$key])) {
-                            foreach ($rightIndex[$key] as $r) {
-                                $result[] = array_replace($l, $r);
-                            }
-                            continue;
-                        }
-                    }
-
-                    $nullFill = count($l) === $leftKeysCount
-                        ? $rightNullTemplate
-                        : $this->nullFillRightOnly($l, $joinData);
-                    $result[] = array_replace($l, $nullFill);
-                }
-
-                $this->data = $result;
+                $this->data = $this->joinSingleKeyLeft($joinData, $rightIndex, $singleLeft);
                 return $this;
             }
 
-            // RIGHT ou FULL com chave simples
-            $matchedRightKeys = [];
-            $isFull = $joinType === JoinType::FULL;
-            $rightKeysCount = count($rightKeys);
-            $leftNullTemplate = $this->data !== []
-                ? array_fill_keys(array_diff($leftKeysSample, $rightKeys), null)
-                : [];
-
-            foreach ($this->data as $l) {
-                $val = $l[$singleLeft] ?? null;
-                $key = is_int($val) || is_string($val) ? $val : ($val === null ? null : $this->encodeHashKey($val));
-
-                if ($key !== null && isset($rightIndex[$key])) {
-                    foreach ($rightIndex[$key] as $r) {
-                        $result[] = array_replace($l, $r);
-                    }
-                    $matchedRightKeys[$key] = true;
-                } elseif ($isFull) {
-                    $nullFill = count($l) === $leftKeysCount
-                        ? $rightNullTemplate
-                        : $this->nullFillRightOnly($l, $joinData);
-                    $result[] = array_replace($l, $nullFill);
-                }
-            }
-
-            foreach ($joinData as $r) {
-                $val = $r[$singleRight] ?? null;
-                $key = is_int($val) || is_string($val) ? $val : ($val === null ? null : $this->encodeHashKey($val));
-
-                if ($key === null || !isset($matchedRightKeys[$key])) {
-                    $nullFill = count($r) === $rightKeysCount
-                        ? $leftNullTemplate
-                        : $this->nullFillRightOnly($r, $this->data);
-                    $result[] = array_replace($nullFill, $r);
-                }
-            }
-
-            $this->data = $result;
+            $this->data = $this->joinSingleKeyRightOrFull($joinData, $joinType, $rightIndex, $singleLeft, $singleRight);
             return $this;
         }
 
-        // ============================
-        // Caminho de chave composta (Multi-Key)
-        // ============================
-        $rightIndex = [];
-        foreach ($joinData as $r) {
-            $key = $this->buildJoinCompositeKey($r, $rightFields);
-            if ($key !== null) {
-                $rightIndex[$key][] = $r;
-            }
-        }
-
-        $result = [];
-        $matchedRightKeys = [];
-
-        $isLeftOrFull = in_array($joinType, [JoinType::LEFT, JoinType::FULL], true);
-        $isRightOrFull = in_array($joinType, [JoinType::RIGHT, JoinType::FULL], true);
-
-        $rightKeys = ($isLeftOrFull || $isRightOrFull) && $joinData !== [] ? array_keys($joinData[0]) : [];
-        $leftKeysSample = ($isLeftOrFull || $isRightOrFull) && $this->data !== [] ? array_keys($this->data[0]) : [];
-        $rightKeysCount = count($rightKeys);
-        $leftKeysCount = count($leftKeysSample);
-
-        $rightNullTemplate = $isLeftOrFull && $joinData !== []
-            ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
-            : [];
-        $leftNullTemplate = $isRightOrFull && $this->data !== []
-            ? array_fill_keys(array_diff($leftKeysSample, $rightKeys), null)
-            : [];
-
-        foreach ($this->data as $l) {
-            $key = $this->buildJoinCompositeKey($l, $leftFields);
-
-            if ($key !== null && isset($rightIndex[$key])) {
-                foreach ($rightIndex[$key] as $r) {
-                    $result[] = array_replace($l, $r);
-                }
-                if ($isRightOrFull) {
-                    $matchedRightKeys[$key] = true;
-                }
-            } elseif ($isLeftOrFull) {
-                $nullFill = count($l) === $leftKeysCount
-                    ? $rightNullTemplate
-                    : $this->nullFillRightOnly($l, $joinData);
-                $result[] = array_replace($l, $nullFill);
-            }
-        }
-
-        if ($isRightOrFull) {
-            foreach ($joinData as $r) {
-                $key = $this->buildJoinCompositeKey($r, $rightFields);
-
-                if ($key === null || !isset($matchedRightKeys[$key])) {
-                    $nullFill = count($r) === $rightKeysCount
-                        ? $leftNullTemplate
-                        : $this->nullFillRightOnly($r, $this->data);
-                    $result[] = array_replace($nullFill, $r);
-                }
-            }
-        }
-
-        $this->data = $result;
+        $this->data = $this->joinCompositeKey($joinData, $joinType, $leftFields, $rightFields);
         return $this;
     }
 
@@ -600,193 +379,12 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         // Fast-path 2: Condição única estruturada (switch fora do loop para eliminar chamadas por item)
         if (count($normalizedConditions) === 1 && is_array($normalizedConditions[0]) && count($normalizedConditions[0]) === 4) {
             $cond = $normalizedConditions[0];
-            $key = $cond[0];
-            $operator = $cond[1];
-            $value = $cond[2];
-            $needsLower = (bool)$cond[3];
-
-            $filtered = [];
-            if (!$needsLower) {
-                switch ($operator) {
-                    case '=':
-                    case '==':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) == $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case '===':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) === $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case '!=':
-                    case '<>':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) != $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case '!==':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) !== $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case '>':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) > $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case '>=':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) >= $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case '<':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) < $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case '<=':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) <= $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case 'is null':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) === null) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case 'is not null':
-                        foreach ($this->data as $item) {
-                            if (($item[$key] ?? null) !== null) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case 'in':
-                        if (is_array($value) && isset($value['map'], $value['raw'])) {
-                            $map = $value['map'];
-                            $raw = $value['raw'];
-                            foreach ($this->data as $item) {
-                                $iv = $item[$key] ?? null;
-                                if ((is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true))) {
-                                    $filtered[] = $item;
-                                }
-                            }
-                        } else {
-                            foreach ($this->data as $item) {
-                                if ($this->evaluateIn($item[$key] ?? null, $value)) {
-                                    $filtered[] = $item;
-                                }
-                            }
-                        }
-                        break;
-                    case 'not in':
-                        if (is_array($value) && isset($value['map'], $value['raw'])) {
-                            $map = $value['map'];
-                            $raw = $value['raw'];
-                            foreach ($this->data as $item) {
-                                $iv = $item[$key] ?? null;
-                                if (!((is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true)))) {
-                                    $filtered[] = $item;
-                                }
-                            }
-                        } else {
-                            foreach ($this->data as $item) {
-                                if (!$this->evaluateIn($item[$key] ?? null, $value)) {
-                                    $filtered[] = $item;
-                                }
-                            }
-                        }
-                        break;
-                    default:
-                        foreach ($this->data as $item) {
-                            if ($this->evaluateOperatorMatch($item[$key] ?? null, $operator, $value)) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                }
-            } else {
-                $lowerCache = [];
-                switch ($operator) {
-                    case '=':
-                    case '==':
-                        foreach ($this->data as $item) {
-                            $itemValue = $item[$key] ?? null;
-                            if (is_string($itemValue)) {
-                                if (isset($lowerCache[$itemValue])) {
-                                    $itemValue = $lowerCache[$itemValue];
-                                } else {
-                                    if (count($lowerCache) > 2048) {
-                                        $lowerCache = [];
-                                    }
-                                    $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
-                                }
-                            }
-                            if ($itemValue == $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    case '!=':
-                    case '<>':
-                        foreach ($this->data as $item) {
-                            $itemValue = $item[$key] ?? null;
-                            if (is_string($itemValue)) {
-                                if (isset($lowerCache[$itemValue])) {
-                                    $itemValue = $lowerCache[$itemValue];
-                                } else {
-                                    if (count($lowerCache) > 2048) {
-                                        $lowerCache = [];
-                                    }
-                                    $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
-                                }
-                            }
-                            if ($itemValue != $value) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                    default:
-                        foreach ($this->data as $item) {
-                            $itemValue = $item[$key] ?? null;
-                            if (is_string($itemValue)) {
-                                if (isset($lowerCache[$itemValue])) {
-                                    $itemValue = $lowerCache[$itemValue];
-                                } else {
-                                    if (count($lowerCache) > 2048) {
-                                        $lowerCache = [];
-                                    }
-                                    $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
-                                }
-                            }
-                            if ($this->evaluateOperatorMatch($itemValue, $operator, $value)) {
-                                $filtered[] = $item;
-                            }
-                        }
-                        break;
-                }
-            }
-
-            $this->data = $filtered;
+            $this->data = $this->filterSingleCondition(
+                (string)$cond[0],
+                (string)$cond[1],
+                $cond[2],
+                (bool)$cond[3]
+            );
             return $this;
         }
 
@@ -950,42 +548,8 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
         // Ultra fast-path: 1 chave + 1 soma
         if (count($groupingFields) === 1 && count($specs) === 1 && $specs[0][0] === self::AGG_SUM) {
-            $groupField = $groupingFields[0];
             [, $sumField, $outField] = $specs[0];
-            $groups = [];
-
-            foreach ($this->data as $item) {
-                $v = $item[$sumField] ?? null;
-                if (is_int($v) || is_float($v)) {
-                    $num = $v;
-                } elseif ($v === null) {
-                    if (!array_key_exists($sumField, $item)) {
-                        throw new InvalidArgumentException("Missing field '{$sumField}' in groupBy aggregation.");
-                    }
-                    $num = 0;
-                } elseif (!$strict && is_string($v) && is_numeric($v)) {
-                    $num = $v + 0;
-                } else {
-                    throw new InvalidArgumentException("Invalid non-numeric value in groupBy sum for field '{$sumField}'.");
-                }
-
-                $val = $item[$groupField] ?? null;
-                $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
-
-                if (isset($groups[$gk])) {
-                    $groups[$gk][$outField] += $num;
-                } else {
-                    $groups[$gk] = [$groupField => $val, $outField => (float)$num];
-                }
-            }
-
-            foreach ($groups as $g) {
-                if (!is_finite($g[$outField])) {
-                    throw new InvalidArgumentException("groupBy sum field '{$outField}' produced a non-finite result.");
-                }
-            }
-
-            $this->data = array_values($groups);
+            $this->data = $this->accumulateSingleKeySum($groupingFields[0], $sumField, $outField, $strict);
             return $this;
         }
 
@@ -1030,117 +594,14 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return $this->projectWithCallable($selectors);
         }
 
-        // Caminho ultra-rápido quando não há aliases nem closures (lista de strings)
         if (array_is_list($selectors)) {
-            $selCount = count($selectors);
-
-            // Fast-path unrolled para 1 a 4 colunas em modo padrão
-            if (!$strict) {
-                if ($selCount === 1 && is_string($selectors[0])) {
-                    $c0 = $selectors[0];
-                    $resultItems = [];
-                    foreach ($this->data as $item) {
-                        $resultItems[] = [$c0 => $item[$c0] ?? null];
-                    }
-                    $this->data = $resultItems;
-                    return $this;
-                }
-
-                if ($selCount === 2 && is_string($selectors[0]) && is_string($selectors[1])) {
-                    [$c0, $c1] = $selectors;
-                    $resultItems = [];
-                    foreach ($this->data as $item) {
-                        $resultItems[] = [$c0 => $item[$c0] ?? null, $c1 => $item[$c1] ?? null];
-                    }
-                    $this->data = $resultItems;
-                    return $this;
-                }
-
-                if ($selCount === 3 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2])) {
-                    [$c0, $c1, $c2] = $selectors;
-                    $resultItems = [];
-                    foreach ($this->data as $item) {
-                        $resultItems[] = [
-                            $c0 => $item[$c0] ?? null,
-                            $c1 => $item[$c1] ?? null,
-                            $c2 => $item[$c2] ?? null,
-                        ];
-                    }
-                    $this->data = $resultItems;
-                    return $this;
-                }
-
-                if ($selCount === 4 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2]) && is_string($selectors[3])) {
-                    [$c0, $c1, $c2, $c3] = $selectors;
-                    $resultItems = [];
-                    foreach ($this->data as $item) {
-                        $resultItems[] = [
-                            $c0 => $item[$c0] ?? null,
-                            $c1 => $item[$c1] ?? null,
-                            $c2 => $item[$c2] ?? null,
-                            $c3 => $item[$c3] ?? null,
-                        ];
-                    }
-                    $this->data = $resultItems;
-                    return $this;
-                }
-            }
-
-            $allStrings = true;
-            foreach ($selectors as $sel) {
-                if (!is_string($sel)) {
-                    $allStrings = false;
-                    break;
-                }
-            }
-
-            if ($allStrings) {
-                /** @var list<string> $stringSelectors */
-                $stringSelectors = $selectors;
-                $resultItems = [];
-
-                if ($selCount === 1) {
-                    $col = $stringSelectors[0];
-                    foreach ($this->data as $item) {
-                        if (!array_key_exists($col, $item)) {
-                            throw new InvalidArgumentException(
-                                'Select strict mode error. Missing keys: ' . $col
-                            );
-                        }
-                        $resultItems[] = [$col => $item[$col]];
-                    }
-                } elseif ($strict) {
-                    $selectorKeys = array_flip($stringSelectors);
-                    foreach ($this->data as $item) {
-                        $missingKeys = array_diff_key($selectorKeys, $item);
-                        if ($missingKeys !== []) {
-                            throw new InvalidArgumentException(
-                                'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
-                            );
-                        }
-
-                        $row = [];
-                        foreach ($stringSelectors as $col) {
-                            $row[$col] = $item[$col];
-                        }
-                        $resultItems[] = $row;
-                    }
-                } else {
-                    foreach ($this->data as $item) {
-                        $row = [];
-                        foreach ($stringSelectors as $col) {
-                            $row[$col] = $item[$col] ?? null;
-                        }
-                        $resultItems[] = $row;
-                    }
-                }
-
-                $this->data = $resultItems;
+            $projected = $this->selectColumnList($selectors, $strict);
+            if ($projected !== null) {
+                $this->data = $projected;
                 return $this;
             }
         }
 
-        // Caminho com aliases sem closures computadas (fast-path direto)
         $hasComputed = false;
         foreach ($selectors as $aliasOrField) {
             if ($this->isCallableObjectOrArray($aliasOrField)) {
@@ -1149,158 +610,10 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             }
         }
 
-        if (!$hasComputed) {
-            /** @var array<string, string> $mapping */
-            $mapping = [];
-            foreach ($selectors as $origKey => $aliasOrField) {
-                if (!is_string($aliasOrField)) {
-                    throw new InvalidArgumentException('Select field or alias must be a string or callable.');
-                }
-                if (is_int($origKey)) {
-                    $mapping[$aliasOrField] = $aliasOrField;
-                } else {
-                    $mapping[(string)$origKey] = $aliasOrField;
-                }
-            }
+        $this->data = $hasComputed
+            ? $this->selectComputedPlan($selectors, $strict)
+            : $this->selectAliasedColumns($selectors, $strict);
 
-            $resultItems = [];
-
-            if ($strict) {
-                $origKeysFlip = array_flip(array_keys($mapping));
-                foreach ($this->data as $item) {
-                    $missingKeys = array_diff_key($origKeysFlip, $item);
-                    if ($missingKeys !== []) {
-                        throw new InvalidArgumentException(
-                            'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
-                        );
-                    }
-
-                    $selectedItem = [];
-                    foreach ($mapping as $origField => $aliasField) {
-                        $selectedItem[$aliasField] = $item[$origField];
-                    }
-                    $resultItems[] = $selectedItem;
-                }
-            } else {
-                $mapCount = count($mapping);
-                if ($mapCount === 2) {
-                    $origFields = array_keys($mapping);
-                    $s0 = $origFields[0];
-                    $s1 = $origFields[1];
-                    $a0 = $mapping[$s0];
-                    $a1 = $mapping[$s1];
-                    foreach ($this->data as $item) {
-                        $resultItems[] = [
-                            $a0 => $item[$s0] ?? null,
-                            $a1 => $item[$s1] ?? null,
-                        ];
-                    }
-                } elseif ($mapCount === 3) {
-                    $origFields = array_keys($mapping);
-                    $s0 = $origFields[0];
-                    $s1 = $origFields[1];
-                    $s2 = $origFields[2];
-                    $a0 = $mapping[$s0];
-                    $a1 = $mapping[$s1];
-                    $a2 = $mapping[$s2];
-                    foreach ($this->data as $item) {
-                        $resultItems[] = [
-                            $a0 => $item[$s0] ?? null,
-                            $a1 => $item[$s1] ?? null,
-                            $a2 => $item[$s2] ?? null,
-                        ];
-                    }
-                } else {
-                    foreach ($this->data as $item) {
-                        $selectedItem = [];
-                        foreach ($mapping as $origField => $aliasField) {
-                            $selectedItem[$aliasField] = $item[$origField] ?? null;
-                        }
-                        $resultItems[] = $selectedItem;
-                    }
-                }
-            }
-
-            $this->data = $resultItems;
-            return $this;
-        }
-
-        // Caminho com aliases e/ou colunas calculadas via closure:
-        // ex.: ['id_venda' => 'Id', 'nome_produto', 'subtotal' => fn($r) => $r['qtd'] * $r['preco']]
-        /** @var list<array{type: 'field'|'computed', source: string|null, alias: string, callable: callable|null}> $plan */
-        $plan = [];
-        /** @var list<string> $requiredSourceFields */
-        $requiredSourceFields = [];
-
-        foreach ($selectors as $origKey => $aliasOrField) {
-            if ($this->isCallableObjectOrArray($aliasOrField)) {
-                if (!is_string($origKey) || $origKey === '') {
-                    throw new InvalidArgumentException('Computed select columns must define a non-empty string alias.');
-                }
-                $plan[] = [
-                    'type' => 'computed',
-                    'source' => null,
-                    'alias' => $origKey,
-                    'callable' => $aliasOrField,
-                ];
-            } elseif (is_int($origKey)) {
-                $field = is_string($aliasOrField) ? $aliasOrField : '';
-                $plan[] = [
-                    'type' => 'field',
-                    'source' => $field,
-                    'alias' => $field,
-                    'callable' => null,
-                ];
-                $requiredSourceFields[] = $field;
-            } else {
-                $source = (string)$origKey;
-                $plan[] = [
-                    'type' => 'field',
-                    'source' => $source,
-                    'alias' => is_string($aliasOrField) ? $aliasOrField : '',
-                    'callable' => null,
-                ];
-                $requiredSourceFields[] = $source;
-            }
-        }
-
-        $resultItems = [];
-
-        if ($strict) {
-            $origKeysFlip = array_flip($requiredSourceFields);
-            foreach ($this->data as $item) {
-                $missingKeys = array_diff_key($origKeysFlip, $item);
-                if ($missingKeys !== []) {
-                    throw new InvalidArgumentException(
-                        'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
-                    );
-                }
-
-                $selectedItem = [];
-                foreach ($plan as $entry) {
-                    if ($entry['type'] === 'computed' && $entry['callable'] !== null) {
-                        $selectedItem[$entry['alias']] = ($entry['callable'])($item);
-                    } elseif ($entry['source'] !== null) {
-                        $selectedItem[$entry['alias']] = $item[$entry['source']];
-                    }
-                }
-                $resultItems[] = $selectedItem;
-            }
-        } else {
-            foreach ($this->data as $item) {
-                $selectedItem = [];
-                foreach ($plan as $entry) {
-                    if ($entry['type'] === 'computed' && $entry['callable'] !== null) {
-                        $selectedItem[$entry['alias']] = ($entry['callable'])($item);
-                    } elseif ($entry['source'] !== null) {
-                        $selectedItem[$entry['alias']] = $item[$entry['source']] ?? null;
-                    }
-                }
-                $resultItems[] = $selectedItem;
-            }
-        }
-
-        $this->data = $resultItems;
         return $this;
     }
 
@@ -1657,30 +970,13 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return $this;
         }
 
-        if (is_string($fields)) {
+        if (is_string($fields) || $this->isCallableObjectOrArray($fields)) {
             return $this->orderByKey($fields);
         }
 
-        if ($this->isCallableObjectOrArray($fields)) {
-            return $this->orderByKey($fields);
-        }
-
-        if (count($fields) === 1) {
-            $firstKey = array_key_first($fields);
-            $firstValue = $fields[$firstKey];
-            $candCallable = null;
-            $candDir = false;
-
-            if ($this->isCallableObjectOrArray($firstValue)) {
-                $candCallable = $firstValue;
-            } elseif (is_array($firstValue) && isset($firstValue[0]) && $this->isCallableObjectOrArray($firstValue[0])) {
-                $candCallable = $firstValue[0];
-                $candDir = $firstValue[1] ?? false;
-            }
-
-            if ($candCallable !== null && $this->getCallableParamCount($candCallable) === 2) {
-                return $this->orderByKey($candCallable, $candDir);
-            }
+        $singleComparator = $this->resolveSingleComparator($fields);
+        if ($singleComparator !== null) {
+            return $this->orderByKey($singleComparator[0], $singleComparator[1]);
         }
 
         $sortOrders = [];
@@ -1691,25 +987,14 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
             if ($this->isCallableObjectOrArray($value)) {
                 $callable = $value;
-                $sort = SORT_ASC;
             } elseif (is_array($value) && isset($value[0]) && $this->isCallableObjectOrArray($value[0])) {
                 $callable = $value[0];
-                $direction = $value[1] ?? false;
-                if (is_bool($direction)) {
-                    $sort = $direction ? SORT_DESC : SORT_ASC;
-                } else {
-                    $sort = strtolower((string)$direction) === 'desc' ? SORT_DESC : SORT_ASC;
-                }
+                $sort = $this->resolveSortDirection($value[1] ?? false);
             } elseif (is_numeric($key)) {
                 $field = (string)$value;
-                $sort = SORT_ASC;
             } else {
                 $field = (string)$key;
-                if (is_bool($value)) {
-                    $sort = $value ? SORT_DESC : SORT_ASC;
-                } else {
-                    $sort = strtolower((string)$value) === 'desc' ? SORT_DESC : SORT_ASC;
-                }
+                $sort = $this->resolveSortDirection($value);
             }
 
             if ($callable !== null) {
@@ -2254,43 +1539,9 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return 0;
         }
 
-        $total = 0;
-
-        if ($this->isCallableObjectOrArray($field)) {
-            foreach ($this->data as $item) {
-                $v = $field($item);
-                if (is_int($v) || is_float($v)) {
-                    $total += $v;
-                } elseif (!$strict && is_string($v) && is_numeric($v)) {
-                    $total += $v + 0;
-                } elseif ($v !== null) {
-                    throw new InvalidArgumentException('Invalid non-numeric value in sum.');
-                }
-            }
-            $name = 'closure';
-        } else {
-            $name = (string)$field;
-            foreach ($this->data as $item) {
-                $v = $item[$name] ?? null;
-                if (is_int($v) || is_float($v)) {
-                    $total += $v;
-                } elseif (!$strict && is_string($v) && is_numeric($v)) {
-                    $total += $v + 0;
-                } elseif ($v === null) {
-                    if (!array_key_exists($name, $item)) {
-                        throw new InvalidArgumentException("Missing field '{$name}' in sum aggregation.");
-                    }
-                } else {
-                    throw new InvalidArgumentException("Invalid non-numeric value in sum for field '{$name}'.");
-                }
-            }
-        }
-
-        if (is_float($total) && !is_finite($total)) {
-            throw new InvalidArgumentException("sum field '{$name}' produced a non-finite result.");
-        }
-
-        return $total;
+        return $this->isCallableObjectOrArray($field)
+            ? $this->sumWithCallable($field, $strict)
+            : $this->sumByField((string)$field, $strict);
     }
 
     /**
@@ -2312,48 +1563,9 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             return null;
         }
 
-        $total = 0;   // int preserva exatidão enquanto não estourar
-        $n = 0;
-
-        if ($this->isCallableObjectOrArray($field)) {
-            foreach ($this->data as $item) {
-                $v = $field($item);
-                if (is_int($v) || is_float($v)) {
-                    $total += $v;
-                    $n++;
-                } elseif (!$strict && is_string($v) && is_numeric($v)) {
-                    $total += $v + 0;
-                    $n++;
-                } elseif ($v !== null) {
-                    throw new InvalidArgumentException('Invalid non-numeric value in avg.');
-                }
-            }
-            $name = 'closure';
-        } else {
-            $name = (string)$field;
-            foreach ($this->data as $item) {
-                $v = $item[$name] ?? null;
-                if (is_int($v) || is_float($v)) {
-                    $total += $v;
-                    $n++;
-                } elseif (!$strict && is_string($v) && is_numeric($v)) {
-                    $total += $v + 0;
-                    $n++;
-                } elseif ($v === null) {
-                    if (!array_key_exists($name, $item)) {
-                        throw new InvalidArgumentException("Missing field '{$name}' in avg aggregation.");
-                    }
-                } else {
-                    throw new InvalidArgumentException("Invalid non-numeric value in avg for field '{$name}'.");
-                }
-            }
-        }
-
-        if (is_float($total) && !is_finite($total)) {
-            throw new InvalidArgumentException("avg field '{$name}' produced a non-finite result.");
-        }
-
-        return $n > 0 ? (float)($total / $n) : null;
+        return $this->isCallableObjectOrArray($field)
+            ? $this->avgWithCallable($field, $strict)
+            : $this->avgByField((string)$field, $strict);
     }
 
     /**
@@ -2488,22 +1700,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
             'avg' => self::AGG_AVG,
         ];
 
-        $unaliased = [];
-        foreach ($aggregations as $operation => $fields) {
-            if (!isset($opMap[strtolower((string)$operation)])) {
-                throw new InvalidArgumentException("Unsupported aggregation operation: {$operation}");
-            }
-            if (is_string($fields)) {
-                $unaliased[$fields] = ($unaliased[$fields] ?? 0) + 1;
-            } elseif (is_array($fields)) {
-                foreach ($fields as $key => $fieldOrAlias) {
-                    if (is_int($key)) {
-                        $unaliased[$fieldOrAlias] = ($unaliased[$fieldOrAlias] ?? 0) + 1;
-                    }
-                }
-            }
-        }
-
+        $unaliased = $this->countUnaliasedAggregations($aggregations, $opMap);
         $specs = [];
         $template = [];
 
@@ -2695,21 +1892,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
      */
     private function normalizeWhereConditions(mixed $conditions, bool $caseSensitive = false): array
     {
-        if (is_callable($conditions) || !is_array($conditions)) {
-            $conditions = [$conditions];
-        } elseif ($conditions !== [] && !array_is_list($conditions)) {
-            // Mapa associativo ergonômico: ['status' => 'concluido', 'vip' => true]
-            $mapped = [];
-            foreach ($conditions as $field => $val) {
-                $mapped[] = [(string)$field, '=', $val];
-            }
-            $conditions = $mapped;
-        } else {
-            $first = reset($conditions);
-            if (!is_array($first) && !is_callable($first)) {
-                $conditions = [$conditions];
-            }
-        }
+        $conditions = $this->normalizeWhereEnvelope($conditions);
 
         $normalizedConditions = [];
         foreach ($conditions as $cond) {
@@ -2718,76 +1901,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                 continue;
             }
 
-            if (!is_array($cond)) {
-                throw new InvalidArgumentException('Invalid where condition format.');
-            }
-
-            $condCount = count($cond);
-            if ($condCount === 2 && array_is_list($cond) && is_string($cond[0])) {
-                $secondLower = is_string($cond[1]) ? strtolower(trim($cond[1])) : null;
-                if ($secondLower === 'is null' || $secondLower === 'is not null') {
-                    $cond = [$cond[0], $secondLower, null];
-                    $condCount = 3;
-                } else {
-                    $cond = [$cond[0], '=', $cond[1]];
-                    $condCount = 3;
-                }
-            }
-
-            if ($condCount !== 3 || !array_is_list($cond) || !is_string($cond[0])) {
-                throw new InvalidArgumentException('Invalid where condition tuple. Expected [field, operator, value] or [field, value].');
-            }
-
-            $val = $cond[2];
-            $operator = strtolower(trim((string)$cond[1]));
-
-            if ($operator === 'between' || $operator === 'not between') {
-                if (!is_array($val) || count($val) !== 2 || !array_key_exists(0, $val) || !array_key_exists(1, $val)) {
-                    throw new InvalidArgumentException("Operator '{$operator}' requires an array with exactly two bounds [min, max].");
-                }
-            }
-
-            $shouldLower = !$caseSensitive && $operator !== '===' && $operator !== '!==';
-            $needsLower = false;
-            if ($shouldLower) {
-                if (is_string($val)) {
-                    $val = $this->toLower($val);
-                    $needsLower = true;
-                } elseif (is_array($val)) {
-                    $hasStringInArray = false;
-                    foreach ($val as $k => $v) {
-                        if (is_string($v)) {
-                            $val[$k] = $this->toLower($v);
-                            $hasStringInArray = true;
-                        }
-                    }
-                    $needsLower = $hasStringInArray;
-                }
-            }
-
-            if (($operator === 'in' || $operator === 'not in') && is_array($val)) {
-                $canFlip = true;
-                foreach ($val as $v) {
-                    if (!is_string($v) && !is_int($v)) {
-                        $canFlip = false;
-                        break;
-                    }
-                }
-
-                if ($canFlip) {
-                    $val = [
-                        'raw' => $val,
-                        'map' => array_flip($val),
-                    ];
-                }
-            }
-
-            $normalizedConditions[] = [
-                $cond[0],
-                $operator,
-                $val,
-                $needsLower,
-            ];
+            $normalizedConditions[] = $this->normalizeSingleWhereCondition($cond, $caseSensitive);
         }
 
         return $normalizedConditions;
@@ -2986,14 +2100,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         }
         unset($row);
 
-        // 3) Somas são os únicos floats não-chave: basta checar overflow (INF/NAN)
-        foreach ($groups as $g) {
-            foreach ($g as $col => $v) {
-                if (is_float($v) && !isset($groupingMap[$col]) && !is_finite($v)) {
-                    throw new InvalidArgumentException("groupBy: column '{$col}' produced a non-finite sum.");
-                }
-            }
-        }
+        $this->validateDefaultGroupSums($groups, $groupingMap);
 
         return array_values($groups);
     }
@@ -3113,30 +2220,7 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
 
         // 3) Finalização: valida overflow dos totais e resolve as médias
         if ($sumOuts !== [] || $avgOuts !== []) {
-            foreach ($groups as &$g) {
-                foreach ($sumOuts as $out) {
-                    if (!is_finite($g[$out])) {
-                        throw new InvalidArgumentException("groupBy sum field '{$out}' produced a non-finite result.");
-                    }
-                }
-                foreach ($avgOuts as $out) {
-                    $ck = $cntKeys[$out];
-                    $c = $g[$ck];
-                    unset($g[$ck]);
-
-                    if ($c === 0) {
-                        $g[$out] = null;
-                        continue;
-                    }
-
-                    $avg = $g[$out] / $c;
-                    if (!is_finite($avg)) {
-                        throw new InvalidArgumentException("groupBy avg field '{$out}' produced a non-finite result.");
-                    }
-                    $g[$out] = (float)$avg;
-                }
-            }
-            unset($g);
+            $this->finalizeCustomGroupAggregations($groups, $sumOuts, $avgOuts, $cntKeys);
         }
 
         return array_values($groups);
@@ -3181,6 +2265,1145 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         }
 
         throw new InvalidArgumentException('This field does not exist for sorting.');
+    }
+
+    /**
+     * @param string|array<int|string, string> $relatedFields
+     * @return array{0: list<string>, 1: list<string>}
+     */
+    private function normalizeJoinFields(string|array $relatedFields): array
+    {
+        if (is_string($relatedFields)) {
+            $relatedFields = [$relatedFields];
+        }
+
+        $leftFields = [];
+        $rightFields = [];
+
+        foreach ($relatedFields as $l => $r) {
+            if (is_int($l)) {
+                $leftFields[] = $r;
+                $rightFields[] = $r;
+            } else {
+                $leftFields[] = $l;
+                $rightFields[] = $r;
+            }
+        }
+
+        return [$leftFields, $rightFields];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $joinData
+     * @return array<int|string, list<array<string, mixed>>>
+     */
+    private function indexJoinRightSingleKey(array $joinData, string $singleRight): array
+    {
+        $rightIndex = [];
+        foreach ($joinData as $r) {
+            $val = $r[$singleRight] ?? null;
+            if (is_int($val) || is_string($val)) {
+                $rightIndex[$val][] = $r;
+            } elseif ($val !== null) {
+                $rightIndex[$this->encodeHashKey($val)][] = $r;
+            }
+        }
+
+        return $rightIndex;
+    }
+
+    /**
+     * @param array<int|string, list<array<string, mixed>>> $rightIndex
+     * @return list<array<string, mixed>>
+     */
+    private function joinSingleKeyInner(array $rightIndex, string $singleLeft): array
+    {
+        $result = [];
+        foreach ($this->data as $l) {
+            $val = $l[$singleLeft] ?? null;
+            if (is_int($val) || is_string($val)) {
+                if (isset($rightIndex[$val])) {
+                    foreach ($rightIndex[$val] as $r) {
+                        $result[] = array_replace($l, $r);
+                    }
+                }
+            } elseif ($val !== null) {
+                $key = $this->encodeHashKey($val);
+                if (isset($rightIndex[$key])) {
+                    foreach ($rightIndex[$key] as $r) {
+                        $result[] = array_replace($l, $r);
+                    }
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $joinData
+     * @param array<int|string, list<array<string, mixed>>> $rightIndex
+     * @return list<array<string, mixed>>
+     */
+    private function joinSingleKeyLeft(array $joinData, array $rightIndex, string $singleLeft): array
+    {
+        $rightKeys = $joinData !== [] ? array_keys($joinData[0]) : [];
+        $leftKeysSample = $this->data !== [] ? array_keys($this->data[0]) : [];
+        $leftKeysCount = count($leftKeysSample);
+        $rightNullTemplate = $joinData !== []
+            ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
+            : [];
+
+        $result = [];
+        foreach ($this->data as $l) {
+            $val = $l[$singleLeft] ?? null;
+            if (is_int($val) || is_string($val)) {
+                if (isset($rightIndex[$val])) {
+                    foreach ($rightIndex[$val] as $r) {
+                        $result[] = array_replace($l, $r);
+                    }
+                    continue;
+                }
+            } elseif ($val !== null) {
+                $key = $this->encodeHashKey($val);
+                if (isset($rightIndex[$key])) {
+                    foreach ($rightIndex[$key] as $r) {
+                        $result[] = array_replace($l, $r);
+                    }
+                    continue;
+                }
+            }
+
+            $nullFill = count($l) === $leftKeysCount
+                ? $rightNullTemplate
+                : $this->nullFillRightOnly($l, $joinData);
+            $result[] = array_replace($l, $nullFill);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $joinData
+     * @param array<int|string, list<array<string, mixed>>> $rightIndex
+     * @return list<array<string, mixed>>
+     */
+    private function joinSingleKeyRightOrFull(
+        array $joinData,
+        JoinType $joinType,
+        array $rightIndex,
+        string $singleLeft,
+        string $singleRight
+    ): array {
+        $rightKeys = $joinData !== [] ? array_keys($joinData[0]) : [];
+        $leftKeysSample = $this->data !== [] ? array_keys($this->data[0]) : [];
+        $leftKeysCount = count($leftKeysSample);
+        $rightNullTemplate = $joinData !== []
+            ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
+            : [];
+
+        $matchedRightKeys = [];
+        $isFull = $joinType === JoinType::FULL;
+        $rightKeysCount = count($rightKeys);
+        $leftNullTemplate = $this->data !== []
+            ? array_fill_keys(array_diff($leftKeysSample, $rightKeys), null)
+            : [];
+
+        $result = [];
+        foreach ($this->data as $l) {
+            $val = $l[$singleLeft] ?? null;
+            $key = is_int($val) || is_string($val) ? $val : ($val === null ? null : $this->encodeHashKey($val));
+
+            if ($key !== null && isset($rightIndex[$key])) {
+                foreach ($rightIndex[$key] as $r) {
+                    $result[] = array_replace($l, $r);
+                }
+                $matchedRightKeys[$key] = true;
+            } elseif ($isFull) {
+                $nullFill = count($l) === $leftKeysCount
+                    ? $rightNullTemplate
+                    : $this->nullFillRightOnly($l, $joinData);
+                $result[] = array_replace($l, $nullFill);
+            }
+        }
+
+        foreach ($joinData as $r) {
+            $val = $r[$singleRight] ?? null;
+            $key = is_int($val) || is_string($val) ? $val : ($val === null ? null : $this->encodeHashKey($val));
+
+            if ($key === null || !isset($matchedRightKeys[$key])) {
+                $nullFill = count($r) === $rightKeysCount
+                    ? $leftNullTemplate
+                    : $this->nullFillRightOnly($r, $this->data);
+                $result[] = array_replace($nullFill, $r);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $joinData
+     * @param list<string> $leftFields
+     * @param list<string> $rightFields
+     * @return list<array<string, mixed>>
+     */
+    private function joinCompositeKey(array $joinData, JoinType $joinType, array $leftFields, array $rightFields): array
+    {
+        $rightIndex = [];
+        foreach ($joinData as $r) {
+            $key = $this->buildJoinCompositeKey($r, $rightFields);
+            if ($key !== null) {
+                $rightIndex[$key][] = $r;
+            }
+        }
+
+        $result = [];
+        $matchedRightKeys = [];
+
+        $isLeftOrFull = in_array($joinType, [JoinType::LEFT, JoinType::FULL], true);
+        $isRightOrFull = in_array($joinType, [JoinType::RIGHT, JoinType::FULL], true);
+
+        $rightKeys = ($isLeftOrFull || $isRightOrFull) && $joinData !== [] ? array_keys($joinData[0]) : [];
+        $leftKeysSample = ($isLeftOrFull || $isRightOrFull) && $this->data !== [] ? array_keys($this->data[0]) : [];
+        $rightKeysCount = count($rightKeys);
+        $leftKeysCount = count($leftKeysSample);
+
+        $rightNullTemplate = $isLeftOrFull && $joinData !== []
+            ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
+            : [];
+        $leftNullTemplate = $isRightOrFull && $this->data !== []
+            ? array_fill_keys(array_diff($leftKeysSample, $rightKeys), null)
+            : [];
+
+        foreach ($this->data as $l) {
+            $key = $this->buildJoinCompositeKey($l, $leftFields);
+
+            if ($key !== null && isset($rightIndex[$key])) {
+                foreach ($rightIndex[$key] as $r) {
+                    $result[] = array_replace($l, $r);
+                }
+                if ($isRightOrFull) {
+                    $matchedRightKeys[$key] = true;
+                }
+            } elseif ($isLeftOrFull) {
+                $nullFill = count($l) === $leftKeysCount
+                    ? $rightNullTemplate
+                    : $this->nullFillRightOnly($l, $joinData);
+                $result[] = array_replace($l, $nullFill);
+            }
+        }
+
+        if ($isRightOrFull) {
+            foreach ($joinData as $r) {
+                $key = $this->buildJoinCompositeKey($r, $rightFields);
+
+                if ($key === null || !isset($matchedRightKeys[$key])) {
+                    $nullFill = count($r) === $rightKeysCount
+                        ? $leftNullTemplate
+                        : $this->nullFillRightOnly($r, $this->data);
+                    $result[] = array_replace($nullFill, $r);
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleCondition(string $key, string $operator, mixed $value, bool $needsLower): array
+    {
+        if ($needsLower) {
+            return $this->filterSingleConditionCaseInsensitive($key, $operator, $value);
+        }
+
+        $filtered = [];
+        switch ($operator) {
+            case '=':
+            case '==':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) == $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case '===':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) === $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case '!=':
+            case '<>':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) != $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case '!==':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) !== $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case '>':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) > $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case '>=':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) >= $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case '<':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) < $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case '<=':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) <= $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case 'is null':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) === null) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case 'is not null':
+                foreach ($this->data as $item) {
+                    if (($item[$key] ?? null) !== null) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case 'in':
+                return $this->filterSingleConditionIn($key, $value, false);
+            case 'not in':
+                return $this->filterSingleConditionIn($key, $value, true);
+            default:
+                foreach ($this->data as $item) {
+                    if ($this->evaluateOperatorMatch($item[$key] ?? null, $operator, $value)) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+        }
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleConditionIn(string $key, mixed $value, bool $negate): array
+    {
+        $filtered = [];
+        $hasMap = is_array($value) && isset($value['map'], $value['raw']);
+
+        if (!$negate) {
+            if ($hasMap) {
+                $map = $value['map'];
+                $raw = $value['raw'];
+                foreach ($this->data as $item) {
+                    $iv = $item[$key] ?? null;
+                    if ((is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true))) {
+                        $filtered[] = $item;
+                    }
+                }
+            } else {
+                foreach ($this->data as $item) {
+                    if ($this->evaluateIn($item[$key] ?? null, $value)) {
+                        $filtered[] = $item;
+                    }
+                }
+            }
+            return $filtered;
+        }
+
+        if ($hasMap) {
+            $map = $value['map'];
+            $raw = $value['raw'];
+            foreach ($this->data as $item) {
+                $iv = $item[$key] ?? null;
+                if (!((is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true)))) {
+                    $filtered[] = $item;
+                }
+            }
+        } else {
+            foreach ($this->data as $item) {
+                if (!$this->evaluateIn($item[$key] ?? null, $value)) {
+                    $filtered[] = $item;
+                }
+            }
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleConditionCaseInsensitive(string $key, string $operator, mixed $value): array
+    {
+        $filtered = [];
+        $lowerCache = [];
+
+        switch ($operator) {
+            case '=':
+            case '==':
+                foreach ($this->data as $item) {
+                    $itemValue = $item[$key] ?? null;
+                    if (is_string($itemValue)) {
+                        if (isset($lowerCache[$itemValue])) {
+                            $itemValue = $lowerCache[$itemValue];
+                        } else {
+                            if (count($lowerCache) > 2048) {
+                                $lowerCache = [];
+                            }
+                            $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
+                        }
+                    }
+                    if ($itemValue == $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            case '!=':
+            case '<>':
+                foreach ($this->data as $item) {
+                    $itemValue = $item[$key] ?? null;
+                    if (is_string($itemValue)) {
+                        if (isset($lowerCache[$itemValue])) {
+                            $itemValue = $lowerCache[$itemValue];
+                        } else {
+                            if (count($lowerCache) > 2048) {
+                                $lowerCache = [];
+                            }
+                            $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
+                        }
+                    }
+                    if ($itemValue != $value) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+            default:
+                foreach ($this->data as $item) {
+                    $itemValue = $item[$key] ?? null;
+                    if (is_string($itemValue)) {
+                        if (isset($lowerCache[$itemValue])) {
+                            $itemValue = $lowerCache[$itemValue];
+                        } else {
+                            if (count($lowerCache) > 2048) {
+                                $lowerCache = [];
+                            }
+                            $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
+                        }
+                    }
+                    if ($this->evaluateOperatorMatch($itemValue, $operator, $value)) {
+                        $filtered[] = $item;
+                    }
+                }
+                return $filtered;
+        }
+    }
+
+    /**
+     * @param list<mixed> $selectors
+     * @return list<array<string, mixed>>|null
+     */
+    private function selectColumnList(array $selectors, bool $strict): ?array
+    {
+        $selCount = count($selectors);
+
+        if (!$strict) {
+            if ($selCount === 1 && is_string($selectors[0])) {
+                $c0 = $selectors[0];
+                $resultItems = [];
+                foreach ($this->data as $item) {
+                    $resultItems[] = [$c0 => $item[$c0] ?? null];
+                }
+                return $resultItems;
+            }
+
+            if ($selCount === 2 && is_string($selectors[0]) && is_string($selectors[1])) {
+                [$c0, $c1] = $selectors;
+                $resultItems = [];
+                foreach ($this->data as $item) {
+                    $resultItems[] = [$c0 => $item[$c0] ?? null, $c1 => $item[$c1] ?? null];
+                }
+                return $resultItems;
+            }
+
+            if ($selCount === 3 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2])) {
+                [$c0, $c1, $c2] = $selectors;
+                $resultItems = [];
+                foreach ($this->data as $item) {
+                    $resultItems[] = [
+                        $c0 => $item[$c0] ?? null,
+                        $c1 => $item[$c1] ?? null,
+                        $c2 => $item[$c2] ?? null,
+                    ];
+                }
+                return $resultItems;
+            }
+
+            if ($selCount === 4 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2]) && is_string($selectors[3])) {
+                [$c0, $c1, $c2, $c3] = $selectors;
+                $resultItems = [];
+                foreach ($this->data as $item) {
+                    $resultItems[] = [
+                        $c0 => $item[$c0] ?? null,
+                        $c1 => $item[$c1] ?? null,
+                        $c2 => $item[$c2] ?? null,
+                        $c3 => $item[$c3] ?? null,
+                    ];
+                }
+                return $resultItems;
+            }
+        }
+
+        foreach ($selectors as $sel) {
+            if (!is_string($sel)) {
+                return null;
+            }
+        }
+
+        /** @var list<string> $stringSelectors */
+        $stringSelectors = $selectors;
+        $resultItems = [];
+
+        if ($selCount === 1) {
+            $col = $stringSelectors[0];
+            foreach ($this->data as $item) {
+                if (!array_key_exists($col, $item)) {
+                    throw new InvalidArgumentException(
+                        'Select strict mode error. Missing keys: ' . $col
+                    );
+                }
+                $resultItems[] = [$col => $item[$col]];
+            }
+        } elseif ($strict) {
+            $selectorKeys = array_flip($stringSelectors);
+            foreach ($this->data as $item) {
+                $missingKeys = array_diff_key($selectorKeys, $item);
+                if ($missingKeys !== []) {
+                    throw new InvalidArgumentException(
+                        'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
+                    );
+                }
+
+                $row = [];
+                foreach ($stringSelectors as $col) {
+                    $row[$col] = $item[$col];
+                }
+                $resultItems[] = $row;
+            }
+        } else {
+            foreach ($this->data as $item) {
+                $row = [];
+                foreach ($stringSelectors as $col) {
+                    $row[$col] = $item[$col] ?? null;
+                }
+                $resultItems[] = $row;
+            }
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @param array<int|string, mixed> $selectors
+     * @return list<array<string, mixed>>
+     */
+    private function selectAliasedColumns(array $selectors, bool $strict): array
+    {
+        /** @var array<string, string> $mapping */
+        $mapping = [];
+        foreach ($selectors as $origKey => $aliasOrField) {
+            if (!is_string($aliasOrField)) {
+                throw new InvalidArgumentException('Select field or alias must be a string or callable.');
+            }
+            if (is_int($origKey)) {
+                $mapping[$aliasOrField] = $aliasOrField;
+            } else {
+                $mapping[(string)$origKey] = $aliasOrField;
+            }
+        }
+
+        $resultItems = [];
+
+        if ($strict) {
+            $origKeysFlip = array_flip(array_keys($mapping));
+            foreach ($this->data as $item) {
+                $missingKeys = array_diff_key($origKeysFlip, $item);
+                if ($missingKeys !== []) {
+                    throw new InvalidArgumentException(
+                        'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
+                    );
+                }
+
+                $selectedItem = [];
+                foreach ($mapping as $origField => $aliasField) {
+                    $selectedItem[$aliasField] = $item[$origField];
+                }
+                $resultItems[] = $selectedItem;
+            }
+
+            return $resultItems;
+        }
+
+        $mapCount = count($mapping);
+        if ($mapCount === 2) {
+            $origFields = array_keys($mapping);
+            $s0 = $origFields[0];
+            $s1 = $origFields[1];
+            $a0 = $mapping[$s0];
+            $a1 = $mapping[$s1];
+            foreach ($this->data as $item) {
+                $resultItems[] = [
+                    $a0 => $item[$s0] ?? null,
+                    $a1 => $item[$s1] ?? null,
+                ];
+            }
+        } elseif ($mapCount === 3) {
+            $origFields = array_keys($mapping);
+            $s0 = $origFields[0];
+            $s1 = $origFields[1];
+            $s2 = $origFields[2];
+            $a0 = $mapping[$s0];
+            $a1 = $mapping[$s1];
+            $a2 = $mapping[$s2];
+            foreach ($this->data as $item) {
+                $resultItems[] = [
+                    $a0 => $item[$s0] ?? null,
+                    $a1 => $item[$s1] ?? null,
+                    $a2 => $item[$s2] ?? null,
+                ];
+            }
+        } else {
+            foreach ($this->data as $item) {
+                $selectedItem = [];
+                foreach ($mapping as $origField => $aliasField) {
+                    $selectedItem[$aliasField] = $item[$origField] ?? null;
+                }
+                $resultItems[] = $selectedItem;
+            }
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @param array<int|string, mixed> $selectors
+     * @return list<array<string, mixed>>
+     */
+    private function selectComputedPlan(array $selectors, bool $strict): array
+    {
+        /** @var list<array{type: 'field'|'computed', source: string|null, alias: string, callable: callable|null}> $plan */
+        $plan = [];
+        /** @var list<string> $requiredSourceFields */
+        $requiredSourceFields = [];
+
+        foreach ($selectors as $origKey => $aliasOrField) {
+            if ($this->isCallableObjectOrArray($aliasOrField)) {
+                if (!is_string($origKey) || $origKey === '') {
+                    throw new InvalidArgumentException('Computed select columns must define a non-empty string alias.');
+                }
+                $plan[] = [
+                    'type' => 'computed',
+                    'source' => null,
+                    'alias' => $origKey,
+                    'callable' => $aliasOrField,
+                ];
+            } elseif (is_int($origKey)) {
+                $field = is_string($aliasOrField) ? $aliasOrField : '';
+                $plan[] = [
+                    'type' => 'field',
+                    'source' => $field,
+                    'alias' => $field,
+                    'callable' => null,
+                ];
+                $requiredSourceFields[] = $field;
+            } else {
+                $source = (string)$origKey;
+                $plan[] = [
+                    'type' => 'field',
+                    'source' => $source,
+                    'alias' => is_string($aliasOrField) ? $aliasOrField : '',
+                    'callable' => null,
+                ];
+                $requiredSourceFields[] = $source;
+            }
+        }
+
+        $resultItems = [];
+
+        if ($strict) {
+            $origKeysFlip = array_flip($requiredSourceFields);
+            foreach ($this->data as $item) {
+                $missingKeys = array_diff_key($origKeysFlip, $item);
+                if ($missingKeys !== []) {
+                    throw new InvalidArgumentException(
+                        'Select strict mode error. Missing keys: ' . implode(', ', array_keys($missingKeys))
+                    );
+                }
+
+                $selectedItem = [];
+                foreach ($plan as $entry) {
+                    if ($entry['type'] === 'computed' && $entry['callable'] !== null) {
+                        $selectedItem[$entry['alias']] = ($entry['callable'])($item);
+                    } elseif ($entry['source'] !== null) {
+                        $selectedItem[$entry['alias']] = $item[$entry['source']];
+                    }
+                }
+                $resultItems[] = $selectedItem;
+            }
+
+            return $resultItems;
+        }
+
+        foreach ($this->data as $item) {
+            $selectedItem = [];
+            foreach ($plan as $entry) {
+                if ($entry['type'] === 'computed' && $entry['callable'] !== null) {
+                    $selectedItem[$entry['alias']] = ($entry['callable'])($item);
+                } elseif ($entry['source'] !== null) {
+                    $selectedItem[$entry['alias']] = $item[$entry['source']] ?? null;
+                }
+            }
+            $resultItems[] = $selectedItem;
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @param list<int|string> $expectedKeys
+     */
+    private function hasUniformKeys(array $rows, array $expectedKeys, int $keyCount): bool
+    {
+        foreach ($rows as $row) {
+            if (!is_array($row) || count($row) !== $keyCount || array_keys($row) !== $expectedKeys) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $left
+     * @param list<array<string, mixed>> $right
+     * @return list<array<string, mixed>>
+     */
+    private function mergeHeterogeneousCollections(array $left, array $right): array
+    {
+        $allKeys = [];
+
+        foreach ($left as $row) {
+            foreach ($row as $key => $_) {
+                $allKeys[$key] = true;
+            }
+        }
+
+        foreach ($right as $row) {
+            foreach ($row as $key => $_) {
+                $allKeys[$key] = true;
+            }
+        }
+
+        $nullTemplate = array_fill_keys(array_keys($allKeys), null);
+        $result = [];
+
+        foreach ($left as $row) {
+            $result[] = array_replace($nullTemplate, $row);
+        }
+
+        foreach ($right as $row) {
+            $result[] = array_replace($nullTemplate, $row);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<int|string, mixed> $fields
+     * @return array{0: callable, 1: bool|string}|null
+     */
+    private function resolveSingleComparator(array $fields): ?array
+    {
+        if (count($fields) !== 1) {
+            return null;
+        }
+
+        $firstKey = array_key_first($fields);
+        $firstValue = $fields[$firstKey];
+        $candCallable = null;
+        $candDir = false;
+
+        if ($this->isCallableObjectOrArray($firstValue)) {
+            $candCallable = $firstValue;
+        } elseif (is_array($firstValue) && isset($firstValue[0]) && $this->isCallableObjectOrArray($firstValue[0])) {
+            $candCallable = $firstValue[0];
+            $candDir = $firstValue[1] ?? false;
+        }
+
+        if ($candCallable !== null && $this->getCallableParamCount($candCallable) === 2) {
+            return [$candCallable, $candDir];
+        }
+
+        return null;
+    }
+
+    private function resolveSortDirection(mixed $direction): int
+    {
+        if (is_bool($direction)) {
+            return $direction ? SORT_DESC : SORT_ASC;
+        }
+
+        return strtolower((string)$direction) === 'desc' ? SORT_DESC : SORT_ASC;
+    }
+
+    /**
+     * @param array<int|string, mixed> $aggregations
+     * @param array<string, int> $opMap
+     * @return array<string, int>
+     */
+    private function countUnaliasedAggregations(array $aggregations, array $opMap): array
+    {
+        $unaliased = [];
+        foreach ($aggregations as $operation => $fields) {
+            if (!isset($opMap[strtolower((string)$operation)])) {
+                throw new InvalidArgumentException("Unsupported aggregation operation: {$operation}");
+            }
+            if (is_string($fields)) {
+                $unaliased[$fields] = ($unaliased[$fields] ?? 0) + 1;
+            } elseif (is_array($fields)) {
+                foreach ($fields as $key => $fieldOrAlias) {
+                    if (is_int($key)) {
+                        $unaliased[$fieldOrAlias] = ($unaliased[$fieldOrAlias] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+
+        return $unaliased;
+    }
+
+    /**
+     * @return array<int|string, mixed>
+     */
+    private function normalizeWhereEnvelope(mixed $conditions): array
+    {
+        if (is_callable($conditions) || !is_array($conditions)) {
+            return [$conditions];
+        }
+
+        if ($conditions !== [] && !array_is_list($conditions)) {
+            $mapped = [];
+            foreach ($conditions as $field => $val) {
+                $mapped[] = [(string)$field, '=', $val];
+            }
+            return $mapped;
+        }
+
+        $first = reset($conditions);
+        if (!is_array($first) && !is_callable($first)) {
+            return [$conditions];
+        }
+
+        return $conditions;
+    }
+
+    /**
+     * @return array{0: string, 1: string, 2: mixed, 3: bool}
+     */
+    private function normalizeSingleWhereCondition(mixed $cond, bool $caseSensitive): array
+    {
+        if (!is_array($cond)) {
+            throw new InvalidArgumentException('Invalid where condition format.');
+        }
+
+        $condCount = count($cond);
+        if ($condCount === 2 && array_is_list($cond) && is_string($cond[0])) {
+            $secondLower = is_string($cond[1]) ? strtolower(trim($cond[1])) : null;
+            if ($secondLower === 'is null' || $secondLower === 'is not null') {
+                $cond = [$cond[0], $secondLower, null];
+                $condCount = 3;
+            } else {
+                $cond = [$cond[0], '=', $cond[1]];
+                $condCount = 3;
+            }
+        }
+
+        if ($condCount !== 3 || !array_is_list($cond) || !is_string($cond[0])) {
+            throw new InvalidArgumentException('Invalid where condition tuple. Expected [field, operator, value] or [field, value].');
+        }
+
+        $val = $cond[2];
+        $operator = strtolower(trim((string)$cond[1]));
+
+        if ($operator === 'between' || $operator === 'not between') {
+            if (!is_array($val) || count($val) !== 2 || !array_key_exists(0, $val) || !array_key_exists(1, $val)) {
+                throw new InvalidArgumentException("Operator '{$operator}' requires an array with exactly two bounds [min, max].");
+            }
+        }
+
+        $shouldLower = !$caseSensitive && $operator !== '===' && $operator !== '!==';
+        $needsLower = false;
+        if ($shouldLower) {
+            if (is_string($val)) {
+                $val = $this->toLower($val);
+                $needsLower = true;
+            } elseif (is_array($val)) {
+                $hasStringInArray = false;
+                foreach ($val as $k => $v) {
+                    if (is_string($v)) {
+                        $val[$k] = $this->toLower($v);
+                        $hasStringInArray = true;
+                    }
+                }
+                $needsLower = $hasStringInArray;
+            }
+        }
+
+        if (($operator === 'in' || $operator === 'not in') && is_array($val)) {
+            $val = $this->buildInLookupMap($val);
+        }
+
+        return [
+            $cond[0],
+            $operator,
+            $val,
+            $needsLower,
+        ];
+    }
+
+    /**
+     * @param array<int|string, mixed> $values
+     * @return array<int|string, mixed>
+     */
+    private function buildInLookupMap(array $values): array
+    {
+        foreach ($values as $v) {
+            if (!is_string($v) && !is_int($v)) {
+                return $values;
+            }
+        }
+
+        return [
+            'raw' => $values,
+            'map' => array_flip($values),
+        ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function accumulateSingleKeySum(string $groupField, string $sumField, string $outField, bool $strict): array
+    {
+        $groups = [];
+
+        foreach ($this->data as $item) {
+            $v = $item[$sumField] ?? null;
+            if (is_int($v) || is_float($v)) {
+                $num = $v;
+            } elseif ($v === null) {
+                if (!array_key_exists($sumField, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$sumField}' in groupBy aggregation.");
+                }
+                $num = 0;
+            } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                $num = $v + 0;
+            } else {
+                throw new InvalidArgumentException("Invalid non-numeric value in groupBy sum for field '{$sumField}'.");
+            }
+
+            $val = $item[$groupField] ?? null;
+            $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
+
+            if (isset($groups[$gk])) {
+                $groups[$gk][$outField] += $num;
+            } else {
+                $groups[$gk] = [$groupField => $val, $outField => (float)$num];
+            }
+        }
+
+        foreach ($groups as $g) {
+            if (!is_finite($g[$outField])) {
+                throw new InvalidArgumentException("groupBy sum field '{$outField}' produced a non-finite result.");
+            }
+        }
+
+        return array_values($groups);
+    }
+
+    private function sumWithCallable(callable $field, bool $strict): int|float
+    {
+        $total = 0;
+
+        foreach ($this->data as $item) {
+            $v = $field($item);
+            if (is_int($v) || is_float($v)) {
+                $total += $v;
+            } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                $total += $v + 0;
+            } elseif ($v !== null) {
+                throw new InvalidArgumentException('Invalid non-numeric value in sum.');
+            }
+        }
+
+        if (is_float($total) && !is_finite($total)) {
+            throw new InvalidArgumentException("sum field 'closure' produced a non-finite result.");
+        }
+
+        return $total;
+    }
+
+    private function sumByField(string $name, bool $strict): int|float
+    {
+        $total = 0;
+
+        foreach ($this->data as $item) {
+            $v = $item[$name] ?? null;
+            if (is_int($v) || is_float($v)) {
+                $total += $v;
+            } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                $total += $v + 0;
+            } elseif ($v === null) {
+                if (!array_key_exists($name, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$name}' in sum aggregation.");
+                }
+            } else {
+                throw new InvalidArgumentException("Invalid non-numeric value in sum for field '{$name}'.");
+            }
+        }
+
+        if (is_float($total) && !is_finite($total)) {
+            throw new InvalidArgumentException("sum field '{$name}' produced a non-finite result.");
+        }
+
+        return $total;
+    }
+
+    private function avgWithCallable(callable $field, bool $strict): ?float
+    {
+        $total = 0;
+        $n = 0;
+
+        foreach ($this->data as $item) {
+            $v = $field($item);
+            if (is_int($v) || is_float($v)) {
+                $total += $v;
+                $n++;
+            } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                $total += $v + 0;
+                $n++;
+            } elseif ($v !== null) {
+                throw new InvalidArgumentException('Invalid non-numeric value in avg.');
+            }
+        }
+
+        if (is_float($total) && !is_finite($total)) {
+            throw new InvalidArgumentException("avg field 'closure' produced a non-finite result.");
+        }
+
+        return $n > 0 ? (float)($total / $n) : null;
+    }
+
+    private function avgByField(string $name, bool $strict): ?float
+    {
+        $total = 0;
+        $n = 0;
+
+        foreach ($this->data as $item) {
+            $v = $item[$name] ?? null;
+            if (is_int($v) || is_float($v)) {
+                $total += $v;
+                $n++;
+            } elseif (!$strict && is_string($v) && is_numeric($v)) {
+                $total += $v + 0;
+                $n++;
+            } elseif ($v === null) {
+                if (!array_key_exists($name, $item)) {
+                    throw new InvalidArgumentException("Missing field '{$name}' in avg aggregation.");
+                }
+            } else {
+                throw new InvalidArgumentException("Invalid non-numeric value in avg for field '{$name}'.");
+            }
+        }
+
+        if (is_float($total) && !is_finite($total)) {
+            throw new InvalidArgumentException("avg field '{$name}' produced a non-finite result.");
+        }
+
+        return $n > 0 ? (float)($total / $n) : null;
+    }
+
+    /**
+     * @param array<int|string, array<string, mixed>> $groups
+     * @param array<string, int> $groupingMap
+     */
+    private function validateDefaultGroupSums(array $groups, array $groupingMap): void
+    {
+        foreach ($groups as $g) {
+            foreach ($g as $col => $v) {
+                if (is_float($v) && !isset($groupingMap[$col]) && !is_finite($v)) {
+                    throw new InvalidArgumentException("groupBy: column '{$col}' produced a non-finite sum.");
+                }
+            }
+        }
+    }
+
+    /**
+     * @param array<int|string, array<string, mixed>> $groups
+     * @param list<string> $sumOuts
+     * @param list<string> $avgOuts
+     * @param array<string, string> $cntKeys
+     */
+    private function finalizeCustomGroupAggregations(array &$groups, array $sumOuts, array $avgOuts, array $cntKeys): void
+    {
+        foreach ($groups as &$g) {
+            foreach ($sumOuts as $out) {
+                if (!is_finite($g[$out])) {
+                    throw new InvalidArgumentException("groupBy sum field '{$out}' produced a non-finite result.");
+                }
+            }
+            foreach ($avgOuts as $out) {
+                $ck = $cntKeys[$out];
+                $c = $g[$ck];
+                unset($g[$ck]);
+
+                if ($c === 0) {
+                    $g[$out] = null;
+                    continue;
+                }
+
+                $avg = $g[$out] / $c;
+                if (!is_finite($avg)) {
+                    throw new InvalidArgumentException("groupBy avg field '{$out}' produced a non-finite result.");
+                }
+                $g[$out] = (float)$avg;
+            }
+        }
+        unset($g);
     }
 
     /**

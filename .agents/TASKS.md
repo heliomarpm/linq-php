@@ -1,7 +1,7 @@
 # Tarefas do Projeto: LinqPHP
 
 > **Meta:** Elevar performance e confiabilidade do core com contratos explícitos e benchmarks reproduzíveis\
-> **Status:** concluído | **Progresso:** 70/70 (100%) | **WIP:** 0/2 | **Atualizado em:** 2026-11-28
+> **Status:** em andamento | **Progresso:** 73/75 (97%) | **WIP:** 0/2 | **Atualizado em:** 2026-12-05
 
 ## Em progresso
 
@@ -11,9 +11,19 @@
 
 ## Backlog
 
-(nenhuma)
+### Alta Prioridade
+
+- [ ] **T-071 · P1** `code-review`: Corrigir validação inconsistente de seletores não-string/não-callable no caminho híbrido/computado de `select()` ([LinqPHP.php](../src/LinqPHP.php#L1247-L1260))
+
+### Média Prioridade
+
+- [ ] **T-075 · P2** `code-review`: Avaliar particionamento de `LinqPHP` em traits internos temáticos mantendo API pública e sem degradação de benchmark ([LinqPHP.php](../src/LinqPHP.php))
 
 ## Concluídas recentemente
+
+- [x] **T-074 · P2** `code-review`: Decompor `groupBy`, `sum`, `avg`, `accumulateDefaultGroups` e `accumulateCustomGroups` preservando loops quentes inline (2026-12-05) · Evidência: extraídos `accumulateSingleKeySum`, `sumWithCallable`, `sumByField`, `avgWithCallable`, `avgByField`, `validateDefaultGroupSums` e `finalizeCustomGroupAggregations` em [LinqPHP.php](../src/LinqPHP.php); `pint` ok, PHPStan nível 8 zero erros, PHPUnit `446 tests, 1543 assertions` e benchmark A/B 100k + `composer bench` ok.
+- [x] **T-073 · P2** `code-review`: Decompor `unionAll`, `orderBy`, `compileAggregations` e `normalizeWhereConditions` e extrair mapeamento de direção duplicado (2026-12-05) · Evidência: extraídos `hasUniformKeys`, `mergeHeterogeneousCollections`, `resolveSingleComparator`, `resolveSortDirection`, `countUnaliasedAggregations`, `normalizeWhereEnvelope`, `normalizeSingleWhereCondition` e `buildInLookupMap` em [LinqPHP.php](../src/LinqPHP.php); `pint` ok, PHPStan nível 8 zero erros e PHPUnit `446 tests, 1543 assertions`.
+- [x] **T-072 · P2** `code-review`: Decompor os 3 métodos muito complexos (`join`, `where`, `select`) em helpers privados preservando loops inline (2026-12-05) · Evidência: extraídos `normalizeJoinFields`, `indexJoinRightSingleKey`, `joinSingleKeyInner`, `joinSingleKeyLeft`, `joinSingleKeyRightOrFull`, `joinCompositeKey`, `filterSingleCondition`, `filterSingleConditionIn`, `filterSingleConditionCaseInsensitive`, `selectColumnList`, `selectAliasedColumns` e `selectComputedPlan` em [LinqPHP.php](../src/LinqPHP.php); `pint` ok, PHPStan nível 8 zero erros e PHPUnit `446 tests, 1543 assertions`.
 
 - [x] **T-070 · P3 · Avaliar subida de nível do PHPStan acima do nível 8** (2026-11-28)
   - Arquivos: [phpstan.neon](../phpstan.neon), [LinqPHP.php](../src/LinqPHP.php)
