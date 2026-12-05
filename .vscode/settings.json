@@ -75,5 +75,9 @@
   "commitSage.commit.useCustomInstructions": true,
   "commitSage.commit.onlyStagedChanges": true,
   "commitSage.gemini.model": "gemini-2.5-flash",
-  "commitSage.telemetry.enabled": false
+  "commitSage.telemetry.enabled": false,
+  "sonarlint.connectedMode.project": {
+    "connectionId": "heliomarpm",
+    "projectKey": "heliomarpm_linq-php"
+  }
 }

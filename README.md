@@ -3,10 +3,8 @@
   <img src="./logo.png" alt="LinqPHP" width="228" />
 
   <a href="https://navto.me/heliomarpm" target="_blank"><img src="https://navto.me/assets/navigatetome-brand.png" width="32"/></a>
-  ![CI Status](https://github.com/heliomarpm/linq-php/actions/workflows/ci.yml/badge.svg?branch=main)
-  [![CodeFactor][url-codefactor-badge]][url-codefactor]
-  [![Packagist Version][url-packagist-badge]][url-packagist]
-  [![Packagist Downloads][url-packagist-downloads-badge]][url-packagist]
+  ![CI Status](https://github.com/heliomarpm/linq-php/actions/workflows/ci.yml/badge.svg?branch=main)[![SonarQube][url-sonarqube-bagde]][url-sonarqube][![CodeFactor][url-codefactor-badge]][url-codefactor]
+  [![Packagist Version][url-packagist-badge]][url-packagist][![Packagist Downloads][url-packagist-downloads-badge]][url-packagist]
 </h1>
 
 <div class="badges">
@@ -735,3 +733,7 @@ Sinta-se livre para utilizar, customizar e estender estas habilidades nos seus a
 <!-- other badges -->
 [url-codefactor]: https://www.codefactor.io/repository/github/heliomarpm/linq-php
 [url-codefactor-badge]: https://www.codefactor.io/repository/github/heliomarpm/linq-php/badge
+[url-sonarqube-bagde]:https://sonarcloud.io/api/project_badges/measure?project=heliomarpm_linq-php&metric=alert_status
+[url-sonarqube]:https://sonarcloud.io/summary/new_code?id=heliomarpm_linq-php
+
+[![SonarQube Cloud](https://sonarcloud.io/images/project_badges/sonarcloud-light.svg)](https://sonarcloud.io/summary/new_code?id=heliomarpm_linq-php)
