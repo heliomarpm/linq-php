@@ -1,7 +1,7 @@
 # Tarefas do Projeto: LinqPHP
 
 > **Meta:** Elevar performance e confiabilidade do core com contratos explícitos e benchmarks reproduzíveis\
-> **Status:** em andamento | **Progresso:** 74/75 (99%) | **WIP:** 0/2 | **Atualizado em:** 2026-12-05
+> **Status:** concluído | **Progresso:** 75/75 (100%) | **WIP:** 0/2 | **Atualizado em:** 2026-12-05
 
 ## Em progresso
 
@@ -11,11 +11,11 @@
 
 ## Backlog
 
-### Média Prioridade
-
-- [ ] **T-075 · P2** `code-review`: Avaliar particionamento de `LinqPHP` em traits internos temáticos mantendo API pública e sem degradação de benchmark ([LinqPHP.php](../src/LinqPHP.php))
+(nenhuma)
 
 ## Concluídas recentemente
+
+- [x] **T-075 · P2** `code-review`: Avaliar e particionar `LinqPHP` em 6 traits internos temáticos em `src/Concerns/` mantendo API pública e compatibilidade PHP 8.1+ (2026-12-05) · Evidência: extraídos `FilteringTrait`, `JoiningTrait`, `ProjectionTrait`, `OrderingTrait`, `GroupingTrait` e `AggregationsTrait` em [src/Concerns/](../src/Concerns/), reduzindo [LinqPHP.php](../src/LinqPHP.php) de 3.423 para ~270 linhas; `pint` ok, PHPStan nível 8 zero erros (8 arquivos), PHPUnit `449 tests, 1549 assertions` e `composer bench` ok.
 
 - [x] **T-071 · P1** `code-review`: Corrigir validação inconsistente de seletores não-string/não-callable no caminho híbrido/computado de `select()` (2026-12-05) · Evidência: validação explícita em `selectComputedPlan()` ([LinqPHP.php](../src/LinqPHP.php)), 3 testes de regressão em [SelectTest.php](../tests/Unit/SelectTest.php), `pint` ok, PHPStan nível 8 zero erros, PHPUnit `449 tests, 1549 assertions` e `composer bench` ok.
 
