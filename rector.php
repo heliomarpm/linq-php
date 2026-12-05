@@ -17,8 +17,12 @@ return RectorConfig::configure()
     //     __DIR__ . '/vendor',
     //     __DIR__ . '/tests',
     // ])
-    // Modernização para a sua versão do PHP (PHP 8.2)
-    ->withPhpSets(php82: true)
+    // demo/index.php usa eval() com variáveis capturadas via use (...), onde RemoveUnusedClosureVariableUseRector gera falso positivo
+    ->withSkip([
+        __DIR__ . '/demo/index.php',
+    ])
+    // Modernização para a versão mínima suportada do PHP (PHP 8.1)
+    ->withPhpSets(php81: true)
 
     // uncomment to reach your current PHP version
     // ->withPhpSets()
