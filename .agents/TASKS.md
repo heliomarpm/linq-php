@@ -1,7 +1,7 @@
 # Tarefas do Projeto: LinqPHP
 
 > **Meta:** Elevar performance e confiabilidade do core com contratos explícitos e benchmarks reproduzíveis\
-> **Status:** em andamento | **Progresso:** 73/75 (97%) | **WIP:** 0/2 | **Atualizado em:** 2026-12-05
+> **Status:** em andamento | **Progresso:** 74/75 (99%) | **WIP:** 0/2 | **Atualizado em:** 2026-12-05
 
 ## Em progresso
 
@@ -11,15 +11,13 @@
 
 ## Backlog
 
-### Alta Prioridade
-
-- [ ] **T-071 · P1** `code-review`: Corrigir validação inconsistente de seletores não-string/não-callable no caminho híbrido/computado de `select()` ([LinqPHP.php](../src/LinqPHP.php#L1247-L1260))
-
 ### Média Prioridade
 
 - [ ] **T-075 · P2** `code-review`: Avaliar particionamento de `LinqPHP` em traits internos temáticos mantendo API pública e sem degradação de benchmark ([LinqPHP.php](../src/LinqPHP.php))
 
 ## Concluídas recentemente
+
+- [x] **T-071 · P1** `code-review`: Corrigir validação inconsistente de seletores não-string/não-callable no caminho híbrido/computado de `select()` (2026-12-05) · Evidência: validação explícita em `selectComputedPlan()` ([LinqPHP.php](../src/LinqPHP.php)), 3 testes de regressão em [SelectTest.php](../tests/Unit/SelectTest.php), `pint` ok, PHPStan nível 8 zero erros, PHPUnit `449 tests, 1549 assertions` e `composer bench` ok.
 
 - [x] **T-074 · P2** `code-review`: Decompor `groupBy`, `sum`, `avg`, `accumulateDefaultGroups` e `accumulateCustomGroups` preservando loops quentes inline (2026-12-05) · Evidência: extraídos `accumulateSingleKeySum`, `sumWithCallable`, `sumByField`, `avgWithCallable`, `avgByField`, `validateDefaultGroupSums` e `finalizeCustomGroupAggregations` em [LinqPHP.php](../src/LinqPHP.php); `pint` ok, PHPStan nível 8 zero erros, PHPUnit `446 tests, 1543 assertions` e benchmark A/B 100k + `composer bench` ok.
 - [x] **T-073 · P2** `code-review`: Decompor `unionAll`, `orderBy`, `compileAggregations` e `normalizeWhereConditions` e extrair mapeamento de direção duplicado (2026-12-05) · Evidência: extraídos `hasUniformKeys`, `mergeHeterogeneousCollections`, `resolveSingleComparator`, `resolveSortDirection`, `countUnaliasedAggregations`, `normalizeWhereEnvelope`, `normalizeSingleWhereCondition` e `buildInLookupMap` em [LinqPHP.php](../src/LinqPHP.php); `pint` ok, PHPStan nível 8 zero erros e PHPUnit `446 tests, 1543 assertions`.

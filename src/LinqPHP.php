@@ -2931,21 +2931,22 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
                     'alias' => $origKey,
                     'callable' => $aliasOrField,
                 ];
+            } elseif (!is_string($aliasOrField)) {
+                throw new InvalidArgumentException('Select field or alias must be a string or callable.');
             } elseif (is_int($origKey)) {
-                $field = is_string($aliasOrField) ? $aliasOrField : '';
                 $plan[] = [
                     'type' => 'field',
-                    'source' => $field,
-                    'alias' => $field,
+                    'source' => $aliasOrField,
+                    'alias' => $aliasOrField,
                     'callable' => null,
                 ];
-                $requiredSourceFields[] = $field;
+                $requiredSourceFields[] = $aliasOrField;
             } else {
                 $source = (string)$origKey;
                 $plan[] = [
                     'type' => 'field',
                     'source' => $source,
-                    'alias' => is_string($aliasOrField) ? $aliasOrField : '',
+                    'alias' => $aliasOrField,
                     'callable' => null,
                 ];
                 $requiredSourceFields[] = $source;

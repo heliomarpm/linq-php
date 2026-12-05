@@ -260,4 +260,56 @@ class SelectTest extends TestCase
             ['codigo' => 1, 'qtd' => 2, 'subtotal' => 50.0],
         ], $result);
     }
+
+    public function testSelectComputedThrowsOnNonStringFieldWithIntKey(): void
+    {
+        $data = [
+            ['id' => 1, 'qtd' => 2, 'preco' => 25.0],
+        ];
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Select field or alias must be a string or callable.');
+
+        LinqPHP::from($data)
+            ->select([
+                'id',
+                123,
+                'subtotal' => static fn(array $r): float => $r['qtd'] * $r['preco'],
+            ])
+            ->toArray();
+    }
+
+    public function testSelectComputedThrowsOnNonStringAliasWithStringKey(): void
+    {
+        $data = [
+            ['id' => 1, 'qtd' => 2, 'preco' => 25.0],
+        ];
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Select field or alias must be a string or callable.');
+
+        LinqPHP::from($data)
+            ->select([
+                'id' => 123,
+                'subtotal' => static fn(array $r): float => $r['qtd'] * $r['preco'],
+            ])
+            ->toArray();
+    }
+
+    public function testSelectComputedThrowsOnNonCallableArraySelector(): void
+    {
+        $data = [
+            ['id' => 1, 'qtd' => 2, 'preco' => 25.0],
+        ];
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Select field or alias must be a string or callable.');
+
+        LinqPHP::from($data)
+            ->select([
+                'id' => ['not', 'callable'],
+                'subtotal' => static fn(array $r): float => $r['qtd'] * $r['preco'],
+            ])
+            ->toArray();
+    }
 }
