@@ -3,7 +3,9 @@
   <img src="./logo.png" alt="LinqPHP" width="228" />
 
   <a href="https://navto.me/heliomarpm" target="_blank"><img src="https://navto.me/assets/navigatetome-brand.png" width="32"/></a>
-  ![CI Status](https://github.com/heliomarpm/linq-php/actions/workflows/ci.yml/badge.svg?branch=main)[![SonarQube][url-sonarqube-bagde]][url-sonarqube][![CodeFactor][url-codefactor-badge]][url-codefactor]
+  ![CI Status](https://github.com/heliomarpm/linq-php/actions/workflows/ci.yml/badge.svg?branch=main)
+  [![SonarQube][url-sonarqube-bagde]][url-sonarqube]
+  [![CodeFactor][url-codefactor-badge]][url-codefactor]
   [![Packagist Version][url-packagist-badge]][url-packagist][![Packagist Downloads][url-packagist-downloads-badge]][url-packagist]
 </h1>
 
