@@ -39,7 +39,7 @@ class JoinTest extends TestCase
           ->join($right, JoinType::LEFT, ['id', 'group_id'])
           ->toArray();
 
-        // LEFT sempre preserva todos
+        // LEFT sempre preserva todas as linhas da esquerda
         $this->assertCount(200, $result);
 
         $nullCount = 0;

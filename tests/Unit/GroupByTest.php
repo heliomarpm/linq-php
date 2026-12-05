@@ -98,11 +98,22 @@ class GroupByTest extends TestCase
         ];
 
         $result = LinqPHP::from($data)
-            ->groupBy(['category'], ['sum' => ['value']])
+            ->groupBy(['category'], [
+                'sum' => ['value' => 'total'],
+                'count' => ['*' => 'qtd'],
+                'max' => ['value' => 'maior'],
+            ])
             ->toArray();
 
         $this->assertCount(2, $result);
-        $this->assertEquals(30, $result[0]['value']);
+        $this->assertSame(
+            ['category' => 'A', 'total' => 30.0, 'qtd' => 2, 'maior' => 20],
+            $result[0]
+        );
+        $this->assertSame(
+            ['category' => 'B', 'total' => 5.0, 'qtd' => 1, 'maior' => 5],
+            $result[1]
+        );
     }
 
     public function testGroupByWithSum()
