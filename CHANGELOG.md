@@ -5,6 +5,13 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado no [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 
+## [2.4.1](https://github.com/heliomarpm/linq-php/compare/v2.4.0...v2.4.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **select:** 🐛 rejeitar seletores inválidos no caminho híbrido ([bcfc0a4](https://github.com/heliomarpm/linq-php/commit/bcfc0a4042819cfcc72f0aece850de50dd4fd0f3))
+
 # [2.4.0](https://github.com/heliomarpm/linq-php/compare/v2.3.0...v2.4.0) (2026-11-29)
 
 
