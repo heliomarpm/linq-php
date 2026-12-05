@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace HeliomarPM\LinqPHP;
 
 use ArrayIterator;
-use Closure;
 use Countable;
 use InvalidArgumentException;
 use IteratorAggregate;
@@ -24,22 +23,6 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
     use Concerns\JoiningTrait;
     use Concerns\OrderingTrait;
     use Concerns\ProjectionTrait;
-
-    private const AGG_SUM = 0;
-    private const AGG_COUNT = 1;
-    private const AGG_MAX = 2;
-    private const AGG_MIN = 3;
-    private const AGG_AVG = 4;
-    private const AGG_COUNT_ALL = 5;
-    private const OP_IS_NULL = 'is null';
-    private const OP_IS_NOT_NULL = 'is not null';
-    private const OP_NOT_IN = 'not in';
-    private const ERR_SELECT_STRICT_MISSING = 'Select strict mode error. Missing keys: ';
-    private const ERR_SORT_FIELD_MISSING = 'This field does not exist for sorting.';
-    private const ERR_COLLECTION_EMPTY = 'A coleção está vazia.';
-    private const ERR_PREDICATE_NO_MATCH = 'Nenhum elemento da coleção satisfaz o predicado.';
-
-    private static ?bool $hasMbString = null;
 
     /** @var list<array<string, mixed>> */
     private array $data;
@@ -195,62 +178,6 @@ class LinqPHP implements Countable, IteratorAggregate, JsonSerializable
         }
 
         return $data;
-    }
-
-    /**
-     * @param list<array<string, mixed>>|non-empty-array<string, mixed> $data
-     * @return list<array<string, mixed>>
-     */
-    private function normalizeCollection(array $data): array
-    {
-        // Caso venha um único objeto, converte em lista
-        if (!array_is_list($data)) {
-            $row = [];
-            foreach ($data as $key => $value) {
-                if (!is_string($key)) {
-                    throw new InvalidArgumentException('A collection row must use string keys.');
-                }
-                $row[$key] = $value;
-            }
-            return [$row];
-        }
-        return $data;
-    }
-
-    /**
-     * Verifica se o valor é um callable explícito (Closure, objeto invocável ou array callable),
-     * excluindo strings para evitar execução acidental de funções globais PHP em nomes de coluna.
-     *
-     * @phpstan-assert-if-true callable $value
-     */
-    private function isCallableObjectOrArray(mixed $value): bool
-    {
-        return $value instanceof Closure || (!is_string($value) && is_callable($value));
-    }
-
-    /**
-     * Codifica um valor escalar/nulo para chave de hashmap sem colisão entre null, '' e false.
-     */
-    private function encodeHashKey(mixed $value): int|string
-    {
-        if (is_int($value) || is_string($value)) {
-            return $value;
-        }
-
-        return match (true) {
-            $value === null => "\0N",
-            $value === false => "\0F",
-            $value === true => "\0T",
-            is_float($value) => (string)$value,
-            default => serialize($value),
-        };
-    }
-
-    private function toLower(string $str): string
-    {
-        self::$hasMbString ??= function_exists('mb_strtolower');
-
-        return self::$hasMbString ? mb_strtolower($str, 'UTF-8') : strtolower($str);
     }
 
     /**

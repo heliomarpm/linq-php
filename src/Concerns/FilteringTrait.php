@@ -12,6 +12,7 @@ use InvalidArgumentException;
  */
 trait FilteringTrait
 {
+    private static ?bool $hasMbString = null;
     /**
      * Filtra a coleção de dados aceitando arrays de condições estruturadas, operadores relacionais ou closures customizadas.
      *
@@ -94,39 +95,34 @@ trait FilteringTrait
      */
     public function where(array|callable $conditions, bool $caseSensitive = false): self
     {
-        // Fast-path 1: Se for uma closure/função única, executa direto em C via array_filter
         if (!is_array($conditions)) {
             $this->data = array_values(array_filter($this->data, $conditions));
             return $this;
         }
 
-        if ($conditions === []) {
-            return $this;
-        }
+        if ($conditions !== []) {
+            $normalizedConditions = $this->normalizeWhereConditions($conditions, $caseSensitive);
 
-        $normalizedConditions = $this->normalizeWhereConditions($conditions, $caseSensitive);
-
-        // Fast-path 2: Condição única estruturada (switch fora do loop para eliminar chamadas por item)
-        if (count($normalizedConditions) === 1 && is_array($normalizedConditions[0]) && count($normalizedConditions[0]) === 4) {
-            $cond = $normalizedConditions[0];
-            $this->data = $this->filterSingleCondition(
-                (string)$cond[0],
-                (string)$cond[1],
-                $cond[2],
-                (bool)$cond[3]
-            );
-            return $this;
-        }
-
-        $filtered = [];
-        $lowerCache = [];
-        foreach ($this->data as $item) {
-            if ($this->matchesConditions($item, $normalizedConditions, $lowerCache)) {
-                $filtered[] = $item;
+            if (count($normalizedConditions) === 1 && is_array($normalizedConditions[0]) && count($normalizedConditions[0]) === 4) {
+                $cond = $normalizedConditions[0];
+                $this->data = $this->filterSingleCondition(
+                    (string)$cond[0],
+                    (string)$cond[1],
+                    $cond[2],
+                    (bool)$cond[3]
+                );
+            } else {
+                $filtered = [];
+                $lowerCache = [];
+                foreach ($this->data as $item) {
+                    if ($this->matchesConditions($item, $normalizedConditions, $lowerCache)) {
+                        $filtered[] = $item;
+                    }
+                }
+                $this->data = $filtered;
             }
         }
 
-        $this->data = $filtered;
         return $this;
     }
 
@@ -167,7 +163,7 @@ trait FilteringTrait
      */
     public function whereNotIn(string $field, array $values, bool $caseSensitive = false): self
     {
-        return $this->where([$field, self::OP_NOT_IN, $values], $caseSensitive);
+        return $this->where([$field, LinqInternal::OP_NOT_IN, $values], $caseSensitive);
     }
 
     /**
@@ -205,7 +201,7 @@ trait FilteringTrait
      */
     public function whereNull(string $field): self
     {
-        return $this->where([$field, self::OP_IS_NULL, null]);
+        return $this->where([$field, LinqInternal::OP_IS_NULL, null]);
     }
 
     /**
@@ -223,7 +219,7 @@ trait FilteringTrait
      */
     public function whereNotNull(string $field): self
     {
-        return $this->where([$field, self::OP_IS_NOT_NULL, null]);
+        return $this->where([$field, LinqInternal::OP_IS_NOT_NULL, null]);
     }
 
     /**
@@ -235,7 +231,7 @@ trait FilteringTrait
 
         $normalizedConditions = [];
         foreach ($conditions as $cond) {
-            if ($this->isCallableObjectOrArray($cond)) {
+            if (LinqInternal::isCallableObjectOrArray($cond)) {
                 $normalizedConditions[] = $cond;
                 continue;
             }
@@ -252,23 +248,18 @@ trait FilteringTrait
     private function normalizeWhereEnvelope(mixed $conditions): array
     {
         if (is_callable($conditions) || !is_array($conditions)) {
-            return [$conditions];
-        }
-
-        if ($conditions !== [] && !array_is_list($conditions)) {
-            $mapped = [];
+            $result = [$conditions];
+        } elseif ($conditions !== [] && !array_is_list($conditions)) {
+            $result = [];
             foreach ($conditions as $field => $val) {
-                $mapped[] = [(string)$field, '=', $val];
+                $result[] = [(string)$field, '=', $val];
             }
-            return $mapped;
+        } else {
+            $first = reset($conditions);
+            $result = !is_array($first) && !is_callable($first) ? [$conditions] : $conditions;
         }
 
-        $first = reset($conditions);
-        if (!is_array($first) && !is_callable($first)) {
-            return [$conditions];
-        }
-
-        return $conditions;
+        return $result;
     }
 
     /**
@@ -280,19 +271,9 @@ trait FilteringTrait
             throw new InvalidArgumentException('Invalid where condition format.');
         }
 
-        $condCount = count($cond);
-        if ($condCount === 2 && array_is_list($cond) && is_string($cond[0])) {
-            $secondLower = is_string($cond[1]) ? strtolower(trim($cond[1])) : null;
-            if ($secondLower === self::OP_IS_NULL || $secondLower === self::OP_IS_NOT_NULL) {
-                $cond = [$cond[0], $secondLower, null];
-                $condCount = 3;
-            } else {
-                $cond = [$cond[0], '=', $cond[1]];
-                $condCount = 3;
-            }
-        }
+        $cond = $this->expandTwoElementCondition($cond);
 
-        if ($condCount !== 3 || !array_is_list($cond) || !is_string($cond[0])) {
+        if (count($cond) !== 3 || !array_is_list($cond) || !is_string($cond[0])) {
             throw new InvalidArgumentException('Invalid where condition tuple. Expected [field, operator, value] or [field, value].');
         }
 
@@ -307,24 +288,9 @@ trait FilteringTrait
         }
 
         $shouldLower = !$caseSensitive && $operator !== '===' && $operator !== '!==';
-        $needsLower = false;
-        if ($shouldLower) {
-            if (is_string($val)) {
-                $val = $this->toLower($val);
-                $needsLower = true;
-            } elseif (is_array($val)) {
-                $hasStringInArray = false;
-                foreach ($val as $k => $v) {
-                    if (is_string($v)) {
-                        $val[$k] = $this->toLower($v);
-                        $hasStringInArray = true;
-                    }
-                }
-                $needsLower = $hasStringInArray;
-            }
-        }
+        [$val, $needsLower] = $this->normalizeConditionCase($val, $shouldLower);
 
-        if (($operator === 'in' || $operator === self::OP_NOT_IN) && is_array($val)) {
+        if (($operator === 'in' || $operator === LinqInternal::OP_NOT_IN) && is_array($val)) {
             $val = $this->buildInLookupMap($val);
         }
 
@@ -334,6 +300,52 @@ trait FilteringTrait
             $val,
             $needsLower,
         ];
+    }
+
+    /**
+     * @param array<int|string, mixed> $cond
+     * @return array<int|string, mixed>
+     */
+    private function expandTwoElementCondition(array $cond): array
+    {
+        if (count($cond) !== 2 || !array_is_list($cond) || !is_string($cond[0])) {
+            return $cond;
+        }
+
+        $secondLower = is_string($cond[1]) ? strtolower(trim($cond[1])) : null;
+        if ($secondLower === LinqInternal::OP_IS_NULL || $secondLower === LinqInternal::OP_IS_NOT_NULL) {
+            return [$cond[0], $secondLower, null];
+        }
+
+        return [$cond[0], '=', $cond[1]];
+    }
+
+    /**
+     * @return array{0: mixed, 1: bool}
+     */
+    private function normalizeConditionCase(mixed $val, bool $shouldLower): array
+    {
+        if (!$shouldLower) {
+            return [$val, false];
+        }
+
+        if (is_string($val)) {
+            return [$this->toLower($val), true];
+        }
+
+        if (!is_array($val)) {
+            return [$val, false];
+        }
+
+        $hasStringInArray = false;
+        foreach ($val as $k => $v) {
+            if (is_string($v)) {
+                $val[$k] = $this->toLower($v);
+                $hasStringInArray = true;
+            }
+        }
+
+        return [$val, $hasStringInArray];
     }
 
     /**
@@ -419,15 +431,15 @@ trait FilteringTrait
             '!=', '<>' => $itemValue != $value,
             '!==' => $itemValue !== $value,
             'in' => $this->evaluateIn($itemValue, $value),
-            self::OP_NOT_IN => !$this->evaluateIn($itemValue, $value),
+            LinqInternal::OP_NOT_IN => !$this->evaluateIn($itemValue, $value),
             'between' => is_array($value) && count($value) === 2
                 && $itemValue !== null
                 && $itemValue >= $value[0]
                 && $itemValue <= $value[1],
             'not between' => is_array($value) && count($value) === 2
                 && ($itemValue === null || $itemValue < $value[0] || $itemValue > $value[1]),
-            self::OP_IS_NULL => $itemValue === null,
-            self::OP_IS_NOT_NULL => $itemValue !== null,
+            LinqInternal::OP_IS_NULL => $itemValue === null,
+            LinqInternal::OP_IS_NOT_NULL => $itemValue !== null,
             'startswith' => is_string($itemValue) && is_string($value) && str_starts_with($itemValue, $value),
             'endswith' => is_string($itemValue) && is_string($value) && str_ends_with($itemValue, $value),
             'contains' => is_string($itemValue) && is_string($value) && str_contains($itemValue, $value),
@@ -458,6 +470,22 @@ trait FilteringTrait
             return $this->filterSingleConditionCaseInsensitive($key, $operator, $value);
         }
 
+        return match ($operator) {
+            '=', '==', '===', '!=', '<>', '!==' => $this->filterSingleEquality($key, $operator, $value),
+            '>', '>=', '<', '<=' => $this->filterSingleComparison($key, $operator, $value),
+            LinqInternal::OP_IS_NULL => $this->filterSingleNull($key, true),
+            LinqInternal::OP_IS_NOT_NULL => $this->filterSingleNull($key, false),
+            'in' => $this->filterSingleConditionIn($key, $value, false),
+            LinqInternal::OP_NOT_IN => $this->filterSingleConditionIn($key, $value, true),
+            default => $this->filterSingleDefault($key, $operator, $value),
+        };
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleEquality(string $key, string $operator, mixed $value): array
+    {
         $filtered = [];
         switch ($operator) {
             case '=':
@@ -483,13 +511,25 @@ trait FilteringTrait
                     }
                 }
                 break;
-            case '!==':
+            default:
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) !== $value) {
                         $filtered[] = $item;
                     }
                 }
                 break;
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleComparison(string $key, string $operator, mixed $value): array
+    {
+        $filtered = [];
+        switch ($operator) {
             case '>':
                 foreach ($this->data as $item) {
                     if (($item[$key] ?? null) > $value) {
@@ -511,36 +551,9 @@ trait FilteringTrait
                     }
                 }
                 break;
-            case '<=':
-                foreach ($this->data as $item) {
-                    if (($item[$key] ?? null) <= $value) {
-                        $filtered[] = $item;
-                    }
-                }
-                break;
-            case self::OP_IS_NULL:
-                foreach ($this->data as $item) {
-                    if (($item[$key] ?? null) === null) {
-                        $filtered[] = $item;
-                    }
-                }
-                break;
-            case self::OP_IS_NOT_NULL:
-                foreach ($this->data as $item) {
-                    if (($item[$key] ?? null) !== null) {
-                        $filtered[] = $item;
-                    }
-                }
-                break;
-            case 'in':
-                $filtered = $this->filterSingleConditionIn($key, $value, false);
-                break;
-            case self::OP_NOT_IN:
-                $filtered = $this->filterSingleConditionIn($key, $value, true);
-                break;
             default:
                 foreach ($this->data as $item) {
-                    if ($this->evaluateOperatorMatch($item[$key] ?? null, $operator, $value)) {
+                    if (($item[$key] ?? null) <= $value) {
                         $filtered[] = $item;
                     }
                 }
@@ -553,43 +566,113 @@ trait FilteringTrait
     /**
      * @return list<array<string, mixed>>
      */
-    private function filterSingleConditionIn(string $key, mixed $value, bool $negate): array
+    private function filterSingleNull(string $key, bool $expectNull): array
     {
         $filtered = [];
-        $hasMap = is_array($value) && isset($value['map'], $value['raw']);
-
-        if (!$negate) {
-            if ($hasMap) {
-                $map = $value['map'];
-                $raw = $value['raw'];
-                foreach ($this->data as $item) {
-                    $iv = $item[$key] ?? null;
-                    if ((is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true))) {
-                        $filtered[] = $item;
-                    }
-                }
-            } else {
-                foreach ($this->data as $item) {
-                    if ($this->evaluateIn($item[$key] ?? null, $value)) {
-                        $filtered[] = $item;
-                    }
-                }
-            }
-            return $filtered;
-        }
-
-        if ($hasMap) {
-            $map = $value['map'];
-            $raw = $value['raw'];
+        if ($expectNull) {
             foreach ($this->data as $item) {
-                $iv = $item[$key] ?? null;
-                if (!((is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true)))) {
+                if (($item[$key] ?? null) === null) {
                     $filtered[] = $item;
                 }
             }
         } else {
             foreach ($this->data as $item) {
+                if (($item[$key] ?? null) !== null) {
+                    $filtered[] = $item;
+                }
+            }
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleDefault(string $key, string $operator, mixed $value): array
+    {
+        $filtered = [];
+        foreach ($this->data as $item) {
+            if ($this->evaluateOperatorMatch($item[$key] ?? null, $operator, $value)) {
+                $filtered[] = $item;
+            }
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleConditionIn(string $key, mixed $value, bool $negate): array
+    {
+        $hasMap = is_array($value) && isset($value['map'], $value['raw']);
+        if (!$hasMap) {
+            return $this->filterSingleInFallback($key, $value, $negate);
+        }
+
+        /** @var array<int|string, int|string> $map */
+        $map = $value['map'];
+        /** @var array<int|string, mixed> $raw */
+        $raw = $value['raw'];
+
+        return $negate
+            ? $this->filterSingleNotInMapped($key, $map, $raw)
+            : $this->filterSingleInMapped($key, $map, $raw);
+    }
+
+    /**
+     * @param array<int|string, int|string> $map
+     * @param array<int|string, mixed> $raw
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleInMapped(string $key, array $map, array $raw): array
+    {
+        $filtered = [];
+        foreach ($this->data as $item) {
+            $iv = $item[$key] ?? null;
+            if ((is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true))) {
+                $filtered[] = $item;
+            }
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * @param array<int|string, int|string> $map
+     * @param array<int|string, mixed> $raw
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleNotInMapped(string $key, array $map, array $raw): array
+    {
+        $filtered = [];
+        foreach ($this->data as $item) {
+            $iv = $item[$key] ?? null;
+            $inList = (is_int($iv) || is_string($iv)) && isset($map[$iv]) && ($raw[$map[$iv]] === $iv || in_array($iv, $raw, true));
+            if (!$inList) {
+                $filtered[] = $item;
+            }
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleInFallback(string $key, mixed $value, bool $negate): array
+    {
+        $filtered = [];
+        if ($negate) {
+            foreach ($this->data as $item) {
                 if (!$this->evaluateIn($item[$key] ?? null, $value)) {
+                    $filtered[] = $item;
+                }
+            }
+        } else {
+            foreach ($this->data as $item) {
+                if ($this->evaluateIn($item[$key] ?? null, $value)) {
                     $filtered[] = $item;
                 }
             }
@@ -603,68 +686,98 @@ trait FilteringTrait
      */
     private function filterSingleConditionCaseInsensitive(string $key, string $operator, mixed $value): array
     {
+        return match ($operator) {
+            '=', '==' => $this->filterSingleCiEqual($key, $value),
+            '!=', '<>' => $this->filterSingleCiNotEqual($key, $value),
+            default => $this->filterSingleCiDefault($key, $operator, $value),
+        };
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleCiEqual(string $key, mixed $value): array
+    {
         $filtered = [];
         $lowerCache = [];
-
-        switch ($operator) {
-            case '=':
-            case '==':
-                foreach ($this->data as $item) {
-                    $itemValue = $item[$key] ?? null;
-                    if (is_string($itemValue)) {
-                        if (isset($lowerCache[$itemValue])) {
-                            $itemValue = $lowerCache[$itemValue];
-                        } else {
-                            if (count($lowerCache) > 2048) {
-                                $lowerCache = [];
-                            }
-                            $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
-                        }
+        foreach ($this->data as $item) {
+            $itemValue = $item[$key] ?? null;
+            if (is_string($itemValue)) {
+                if (isset($lowerCache[$itemValue])) {
+                    $itemValue = $lowerCache[$itemValue];
+                } else {
+                    if (count($lowerCache) > 2048) {
+                        $lowerCache = [];
                     }
-                    if ($itemValue == $value) {
-                        $filtered[] = $item;
-                    }
+                    $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
                 }
-                break;
-            case '!=':
-            case '<>':
-                foreach ($this->data as $item) {
-                    $itemValue = $item[$key] ?? null;
-                    if (is_string($itemValue)) {
-                        if (isset($lowerCache[$itemValue])) {
-                            $itemValue = $lowerCache[$itemValue];
-                        } else {
-                            if (count($lowerCache) > 2048) {
-                                $lowerCache = [];
-                            }
-                            $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
-                        }
-                    }
-                    if ($itemValue != $value) {
-                        $filtered[] = $item;
-                    }
-                }
-                break;
-            default:
-                foreach ($this->data as $item) {
-                    $itemValue = $item[$key] ?? null;
-                    if (is_string($itemValue)) {
-                        if (isset($lowerCache[$itemValue])) {
-                            $itemValue = $lowerCache[$itemValue];
-                        } else {
-                            if (count($lowerCache) > 2048) {
-                                $lowerCache = [];
-                            }
-                            $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
-                        }
-                    }
-                    if ($this->evaluateOperatorMatch($itemValue, $operator, $value)) {
-                        $filtered[] = $item;
-                    }
-                }
-                break;
+            }
+            if ($itemValue == $value) {
+                $filtered[] = $item;
+            }
         }
 
         return $filtered;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleCiNotEqual(string $key, mixed $value): array
+    {
+        $filtered = [];
+        $lowerCache = [];
+        foreach ($this->data as $item) {
+            $itemValue = $item[$key] ?? null;
+            if (is_string($itemValue)) {
+                if (isset($lowerCache[$itemValue])) {
+                    $itemValue = $lowerCache[$itemValue];
+                } else {
+                    if (count($lowerCache) > 2048) {
+                        $lowerCache = [];
+                    }
+                    $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
+                }
+            }
+            if ($itemValue != $value) {
+                $filtered[] = $item;
+            }
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function filterSingleCiDefault(string $key, string $operator, mixed $value): array
+    {
+        $filtered = [];
+        $lowerCache = [];
+        foreach ($this->data as $item) {
+            $itemValue = $item[$key] ?? null;
+            if (is_string($itemValue)) {
+                if (isset($lowerCache[$itemValue])) {
+                    $itemValue = $lowerCache[$itemValue];
+                } else {
+                    if (count($lowerCache) > 2048) {
+                        $lowerCache = [];
+                    }
+                    $itemValue = $lowerCache[$itemValue] = $this->toLower($itemValue);
+                }
+            }
+            if ($this->evaluateOperatorMatch($itemValue, $operator, $value)) {
+                $filtered[] = $item;
+            }
+        }
+
+        return $filtered;
+    }
+
+    private function toLower(string $str): string
+    {
+        self::$hasMbString ??= function_exists('mb_strtolower');
+
+        return self::$hasMbString ? mb_strtolower($str, 'UTF-8') : strtolower($str);
     }
 }

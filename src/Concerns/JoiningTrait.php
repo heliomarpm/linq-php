@@ -6,6 +6,7 @@ namespace HeliomarPM\LinqPHP\Concerns;
 
 use HeliomarPM\LinqPHP\JoinType;
 use HeliomarPM\LinqPHP\LinqPHP;
+use InvalidArgumentException;
 
 /**
  * @internal Métodos de junção e união de coleções.
@@ -47,32 +48,13 @@ trait JoiningTrait
             return $this;
         }
 
-        if ($unionData === []) {
-            return $this;
+        if ($unionData !== []) {
+            $unionData = $this->normalizeCollection($unionData);
+            $this->data = $this->canFastMergeUnion($unionData)
+                ? array_merge($this->data, $unionData)
+                : $this->mergeHeterogeneousCollections($this->data, $unionData);
         }
 
-        $unionData = $this->normalizeCollection($unionData);
-
-        $firstLeft = reset($this->data);
-        $firstRight = reset($unionData);
-
-        if (is_array($firstLeft) && is_array($firstRight)) {
-            $leftKeys = array_keys($firstLeft);
-            $rightKeys = array_keys($firstRight);
-
-            if ($leftKeys === $rightKeys && $leftKeys !== []) {
-                $keyCount = count($leftKeys);
-                if (
-                    $this->hasUniformKeys($this->data, $leftKeys, $keyCount)
-                    && $this->hasUniformKeys($unionData, $leftKeys, $keyCount)
-                ) {
-                    $this->data = array_merge($this->data, $unionData);
-                    return $this;
-                }
-            }
-        }
-
-        $this->data = $this->mergeHeterogeneousCollections($this->data, $unionData);
         return $this;
     }
 
@@ -113,21 +95,15 @@ trait JoiningTrait
             $singleLeft = $leftFields[0];
             $rightIndex = $this->indexJoinRightSingleKey($joinData, $singleRight);
 
-            if ($joinType === JoinType::INNER) {
-                $this->data = $this->joinSingleKeyInner($rightIndex, $singleLeft);
-                return $this;
-            }
-
-            if ($joinType === JoinType::LEFT) {
-                $this->data = $this->joinSingleKeyLeft($joinData, $rightIndex, $singleLeft);
-                return $this;
-            }
-
-            $this->data = $this->joinSingleKeyRightOrFull($joinData, $joinType, $rightIndex, $singleLeft, $singleRight);
-            return $this;
+            $this->data = match ($joinType) {
+                JoinType::INNER => $this->joinSingleKeyInner($rightIndex, $singleLeft),
+                JoinType::LEFT => $this->joinSingleKeyLeft($joinData, $rightIndex, $singleLeft),
+                default => $this->joinSingleKeyRightOrFull($joinData, $joinType, $rightIndex, $singleLeft, $singleRight),
+            };
+        } else {
+            $this->data = $this->joinCompositeKey($joinData, $joinType, $leftFields, $rightFields);
         }
 
-        $this->data = $this->joinCompositeKey($joinData, $joinType, $leftFields, $rightFields);
         return $this;
     }
 
@@ -209,6 +185,29 @@ trait JoiningTrait
     public function innerJoin(array $joinData, string|array $relatedFields): self
     {
         return $this->join($joinData, JoinType::INNER, $relatedFields);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $unionData
+     */
+    private function canFastMergeUnion(array $unionData): bool
+    {
+        $firstLeft = reset($this->data);
+        $firstRight = reset($unionData);
+
+        if (!is_array($firstLeft) || !is_array($firstRight)) {
+            return false;
+        }
+
+        $leftKeys = array_keys($firstLeft);
+        if ($leftKeys === [] || $leftKeys !== array_keys($firstRight)) {
+            return false;
+        }
+
+        $keyCount = count($leftKeys);
+
+        return $this->hasUniformKeys($this->data, $leftKeys, $keyCount)
+            && $this->hasUniformKeys($unionData, $leftKeys, $keyCount);
     }
 
     /**
@@ -299,7 +298,7 @@ trait JoiningTrait
             if (is_int($val) || is_string($val)) {
                 $rightIndex[$val][] = $r;
             } elseif ($val !== null) {
-                $rightIndex[$this->encodeHashKey($val)][] = $r;
+                $rightIndex[LinqInternal::encodeHashKey($val)][] = $r;
             }
         }
 
@@ -315,19 +314,15 @@ trait JoiningTrait
         $result = [];
         foreach ($this->data as $l) {
             $val = $l[$singleLeft] ?? null;
-            if (is_int($val) || is_string($val)) {
-                if (isset($rightIndex[$val])) {
-                    foreach ($rightIndex[$val] as $r) {
-                        $result[] = array_replace($l, $r);
-                    }
-                }
-            } elseif ($val !== null) {
-                $key = $this->encodeHashKey($val);
-                if (isset($rightIndex[$key])) {
-                    foreach ($rightIndex[$key] as $r) {
-                        $result[] = array_replace($l, $r);
-                    }
-                }
+            if ($val === null) {
+                continue;
+            }
+            $key = is_int($val) || is_string($val) ? $val : LinqInternal::encodeHashKey($val);
+            if (!isset($rightIndex[$key])) {
+                continue;
+            }
+            foreach ($rightIndex[$key] as $r) {
+                $result[] = array_replace($l, $r);
             }
         }
 
@@ -341,31 +336,17 @@ trait JoiningTrait
      */
     private function joinSingleKeyLeft(array $joinData, array $rightIndex, string $singleLeft): array
     {
-        $rightKeys = $joinData !== [] ? array_keys($joinData[0]) : [];
-        $leftKeysSample = $this->data !== [] ? array_keys($this->data[0]) : [];
-        $leftKeysCount = count($leftKeysSample);
-        $rightNullTemplate = $joinData !== []
-            ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
-            : [];
+        [$leftKeysCount, $rightNullTemplate] = $this->buildJoinNullTemplates($joinData, true, false);
 
         $result = [];
         foreach ($this->data as $l) {
             $val = $l[$singleLeft] ?? null;
-            if (is_int($val) || is_string($val)) {
-                if (isset($rightIndex[$val])) {
-                    foreach ($rightIndex[$val] as $r) {
-                        $result[] = array_replace($l, $r);
-                    }
-                    continue;
+            $key = $val === null || is_int($val) || is_string($val) ? $val : LinqInternal::encodeHashKey($val);
+            if ($key !== null && isset($rightIndex[$key])) {
+                foreach ($rightIndex[$key] as $r) {
+                    $result[] = array_replace($l, $r);
                 }
-            } elseif ($val !== null) {
-                $key = $this->encodeHashKey($val);
-                if (isset($rightIndex[$key])) {
-                    foreach ($rightIndex[$key] as $r) {
-                        $result[] = array_replace($l, $r);
-                    }
-                    continue;
-                }
+                continue;
             }
 
             $nullFill = count($l) === $leftKeysCount
@@ -389,28 +370,15 @@ trait JoiningTrait
         string $singleLeft,
         string $singleRight
     ): array {
-        $rightKeys = $joinData !== [] ? array_keys($joinData[0]) : [];
-        $leftKeysSample = $this->data !== [] ? array_keys($this->data[0]) : [];
-        $leftKeysCount = count($leftKeysSample);
-        $rightNullTemplate = $joinData !== []
-            ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
-            : [];
+        [$leftKeysCount, $rightNullTemplate, $rightKeysCount, $leftNullTemplate] = $this->buildJoinNullTemplates($joinData, true, true);
 
         $matchedRightKeys = [];
         $isFull = $joinType === JoinType::FULL;
-        $rightKeysCount = count($rightKeys);
-        $leftNullTemplate = $this->data !== []
-            ? array_fill_keys(array_diff($leftKeysSample, $rightKeys), null)
-            : [];
 
         $result = [];
         foreach ($this->data as $l) {
             $val = $l[$singleLeft] ?? null;
-            if (is_int($val) || is_string($val) || $val === null) {
-                $key = $val;
-            } else {
-                $key = $this->encodeHashKey($val);
-            }
+            $key = $val === null || is_int($val) || is_string($val) ? $val : LinqInternal::encodeHashKey($val);
 
             if ($key !== null && isset($rightIndex[$key])) {
                 foreach ($rightIndex[$key] as $r) {
@@ -425,13 +393,27 @@ trait JoiningTrait
             }
         }
 
+        return $this->appendUnmatchedRightSingleKey($result, $joinData, $singleRight, $matchedRightKeys, $rightKeysCount, $leftNullTemplate);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $result
+     * @param list<array<string, mixed>> $joinData
+     * @param array<int|string, true> $matchedRightKeys
+     * @param array<string, null> $leftNullTemplate
+     * @return list<array<string, mixed>>
+     */
+    private function appendUnmatchedRightSingleKey(
+        array $result,
+        array $joinData,
+        string $singleRight,
+        array $matchedRightKeys,
+        int $rightKeysCount,
+        array $leftNullTemplate
+    ): array {
         foreach ($joinData as $r) {
             $val = $r[$singleRight] ?? null;
-            if (is_int($val) || is_string($val) || $val === null) {
-                $key = $val;
-            } else {
-                $key = $this->encodeHashKey($val);
-            }
+            $key = $val === null || is_int($val) || is_string($val) ? $val : LinqInternal::encodeHashKey($val);
 
             if ($key === null || !isset($matchedRightKeys[$key])) {
                 $nullFill = count($r) === $rightKeysCount
@@ -452,31 +434,18 @@ trait JoiningTrait
      */
     private function joinCompositeKey(array $joinData, JoinType $joinType, array $leftFields, array $rightFields): array
     {
-        $rightIndex = [];
-        foreach ($joinData as $r) {
-            $key = $this->buildJoinCompositeKey($r, $rightFields);
-            if ($key !== null) {
-                $rightIndex[$key][] = $r;
-            }
-        }
-
-        $result = [];
-        $matchedRightKeys = [];
-
+        $rightIndex = $this->indexJoinRightComposite($joinData, $rightFields);
         $isLeftOrFull = in_array($joinType, [JoinType::LEFT, JoinType::FULL], true);
         $isRightOrFull = in_array($joinType, [JoinType::RIGHT, JoinType::FULL], true);
 
-        $rightKeys = ($isLeftOrFull || $isRightOrFull) && $joinData !== [] ? array_keys($joinData[0]) : [];
-        $leftKeysSample = ($isLeftOrFull || $isRightOrFull) && $this->data !== [] ? array_keys($this->data[0]) : [];
-        $rightKeysCount = count($rightKeys);
-        $leftKeysCount = count($leftKeysSample);
+        [$leftKeysCount, $rightNullTemplate, $rightKeysCount, $leftNullTemplate] = $this->buildJoinNullTemplates(
+            $joinData,
+            $isLeftOrFull,
+            $isRightOrFull
+        );
 
-        $rightNullTemplate = $isLeftOrFull && $joinData !== []
-            ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
-            : [];
-        $leftNullTemplate = $isRightOrFull && $this->data !== []
-            ? array_fill_keys(array_diff($leftKeysSample, $rightKeys), null)
-            : [];
+        $result = [];
+        $matchedRightKeys = [];
 
         foreach ($this->data as $l) {
             $key = $this->buildJoinCompositeKey($l, $leftFields);
@@ -497,19 +466,80 @@ trait JoiningTrait
         }
 
         if ($isRightOrFull) {
-            foreach ($joinData as $r) {
-                $key = $this->buildJoinCompositeKey($r, $rightFields);
+            $result = $this->appendUnmatchedRightComposite($result, $joinData, $rightFields, $matchedRightKeys, $rightKeysCount, $leftNullTemplate);
+        }
 
-                if ($key === null || !isset($matchedRightKeys[$key])) {
-                    $nullFill = count($r) === $rightKeysCount
-                        ? $leftNullTemplate
-                        : $this->nullFillRightOnly($r, $this->data);
-                    $result[] = array_replace($nullFill, $r);
-                }
+        return $result;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $joinData
+     * @param list<string> $rightFields
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function indexJoinRightComposite(array $joinData, array $rightFields): array
+    {
+        $rightIndex = [];
+        foreach ($joinData as $r) {
+            $key = $this->buildJoinCompositeKey($r, $rightFields);
+            if ($key !== null) {
+                $rightIndex[$key][] = $r;
+            }
+        }
+
+        return $rightIndex;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $result
+     * @param list<array<string, mixed>> $joinData
+     * @param list<string> $rightFields
+     * @param array<string, true> $matchedRightKeys
+     * @param array<string, null> $leftNullTemplate
+     * @return list<array<string, mixed>>
+     */
+    private function appendUnmatchedRightComposite(
+        array $result,
+        array $joinData,
+        array $rightFields,
+        array $matchedRightKeys,
+        int $rightKeysCount,
+        array $leftNullTemplate
+    ): array {
+        foreach ($joinData as $r) {
+            $key = $this->buildJoinCompositeKey($r, $rightFields);
+            if ($key === null || !isset($matchedRightKeys[$key])) {
+                $nullFill = count($r) === $rightKeysCount
+                    ? $leftNullTemplate
+                    : $this->nullFillRightOnly($r, $this->data);
+                $result[] = array_replace($nullFill, $r);
             }
         }
 
         return $result;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $joinData
+     * @return array{0: int, 1: array<string, null>, 2: int, 3: array<string, null>}
+     */
+    private function buildJoinNullTemplates(array $joinData, bool $needRightNull, bool $needLeftNull): array
+    {
+        if (!$needRightNull && !$needLeftNull) {
+            return [0, [], 0, []];
+        }
+
+        $rightKeys = $joinData !== [] ? array_keys($joinData[0]) : [];
+        $leftKeysSample = $this->data !== [] ? array_keys($this->data[0]) : [];
+
+        $rightNullTemplate = $needRightNull && $joinData !== []
+            ? array_fill_keys(array_diff($rightKeys, $leftKeysSample), null)
+            : [];
+        $leftNullTemplate = $needLeftNull && $this->data !== []
+            ? array_fill_keys(array_diff($leftKeysSample, $rightKeys), null)
+            : [];
+
+        return [count($leftKeysSample), $rightNullTemplate, count($rightKeys), $leftNullTemplate];
     }
 
     /**
@@ -554,5 +584,25 @@ trait JoiningTrait
         // Remove chaves que já existem no LEFT
         $keysToNull = array_diff($rightKeys, array_keys($leftItem));
         return array_fill_keys($keysToNull, null);
+    }
+
+    /**
+     * @param list<array<string, mixed>>|non-empty-array<string, mixed> $data
+     * @return list<array<string, mixed>>
+     */
+    private function normalizeCollection(array $data): array
+    {
+        if (!array_is_list($data)) {
+            $row = [];
+            foreach ($data as $key => $value) {
+                if (!is_string($key)) {
+                    throw new InvalidArgumentException('A collection row must use string keys.');
+                }
+                $row[$key] = $value;
+            }
+            return [$row];
+        }
+
+        return $data;
     }
 }

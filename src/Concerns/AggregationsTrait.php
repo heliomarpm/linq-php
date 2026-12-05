@@ -72,8 +72,8 @@ trait AggregationsTrait
 
         throw new UnderflowException(
             $predicate === null
-            ? self::ERR_COLLECTION_EMPTY
-            : self::ERR_PREDICATE_NO_MATCH
+            ? LinqInternal::ERR_COLLECTION_EMPTY
+            : LinqInternal::ERR_PREDICATE_NO_MATCH
         );
     }
 
@@ -94,7 +94,7 @@ trait AggregationsTrait
     {
         $count = count($this->data);
         if ($count === 0) {
-            throw new UnderflowException(self::ERR_COLLECTION_EMPTY);
+            throw new UnderflowException(LinqInternal::ERR_COLLECTION_EMPTY);
         }
 
         if ($predicate === null) {
@@ -108,7 +108,7 @@ trait AggregationsTrait
             }
         }
 
-        throw new UnderflowException(self::ERR_PREDICATE_NO_MATCH);
+        throw new UnderflowException(LinqInternal::ERR_PREDICATE_NO_MATCH);
     }
 
     /**
@@ -164,7 +164,7 @@ trait AggregationsTrait
         if ($predicate === null) {
             $count = count($this->data);
             if ($count === 0) {
-                throw new UnderflowException(self::ERR_COLLECTION_EMPTY);
+                throw new UnderflowException(LinqInternal::ERR_COLLECTION_EMPTY);
             }
             if ($count > 1) {
                 throw new OverflowException('A coleção contém mais de um elemento.');
@@ -183,7 +183,7 @@ trait AggregationsTrait
         }
 
         if (!$found) {
-            throw new UnderflowException(self::ERR_PREDICATE_NO_MATCH);
+            throw new UnderflowException(LinqInternal::ERR_PREDICATE_NO_MATCH);
         }
 
         return $match;
@@ -359,9 +359,9 @@ trait AggregationsTrait
             return 0;
         }
 
-        return $this->isCallableObjectOrArray($field)
+        return LinqInternal::isCallableObjectOrArray($field)
             ? $this->sumWithCallable($field, $strict)
-            : $this->sumByField((string)$field, $strict);
+            : $this->sumByField($field, $strict);
     }
 
     /**
@@ -383,9 +383,9 @@ trait AggregationsTrait
             return null;
         }
 
-        return $this->isCallableObjectOrArray($field)
+        return LinqInternal::isCallableObjectOrArray($field)
             ? $this->avgWithCallable($field, $strict)
-            : $this->avgByField((string)$field, $strict);
+            : $this->avgByField($field, $strict);
     }
 
     /**
@@ -406,9 +406,9 @@ trait AggregationsTrait
             return null;
         }
 
-        return $this->isCallableObjectOrArray($field)
+        return LinqInternal::isCallableObjectOrArray($field)
             ? $this->minWithCallable($field)
-            : $this->minByField((string)$field);
+            : $this->minByField($field);
     }
 
     /**
@@ -429,9 +429,9 @@ trait AggregationsTrait
             return null;
         }
 
-        return $this->isCallableObjectOrArray($field)
+        return LinqInternal::isCallableObjectOrArray($field)
             ? $this->maxWithCallable($field)
-            : $this->maxByField((string)$field);
+            : $this->maxByField($field);
     }
 
     private function sumWithCallable(callable $field, bool $strict): int|float

@@ -57,19 +57,17 @@ trait GroupingTrait
 
         if ($aggregations === []) {
             $this->data = $this->accumulateDefaultGroups($groupingFields);
-            return $this;
+        } else {
+            [$specs, $template] = $this->compileAggregations($aggregations);
+
+            if (count($groupingFields) === 1 && count($specs) === 1 && $specs[0][0] === LinqInternal::AGG_SUM) {
+                [, $sumField, $outField] = $specs[0];
+                $this->data = $this->accumulateSingleKeySum($groupingFields[0], $sumField, $outField, $strict);
+            } else {
+                $this->data = $this->accumulateCustomGroups($groupingFields, $specs, $template, $strict);
+            }
         }
 
-        [$specs, $template] = $this->compileAggregations($aggregations);
-
-        // Ultra fast-path: 1 chave + 1 soma
-        if (count($groupingFields) === 1 && count($specs) === 1 && $specs[0][0] === self::AGG_SUM) {
-            [, $sumField, $outField] = $specs[0];
-            $this->data = $this->accumulateSingleKeySum($groupingFields[0], $sumField, $outField, $strict);
-            return $this;
-        }
-
-        $this->data = $this->accumulateCustomGroups($groupingFields, $specs, $template, $strict);
         return $this;
     }
 
@@ -80,11 +78,11 @@ trait GroupingTrait
     private function compileAggregations(array $aggregations): array
     {
         $opMap = [
-            'sum' => self::AGG_SUM,
-            'count' => self::AGG_COUNT,
-            'max' => self::AGG_MAX,
-            'min' => self::AGG_MIN,
-            'avg' => self::AGG_AVG,
+            'sum' => LinqInternal::AGG_SUM,
+            'count' => LinqInternal::AGG_COUNT,
+            'max' => LinqInternal::AGG_MAX,
+            'min' => LinqInternal::AGG_MIN,
+            'avg' => LinqInternal::AGG_AVG,
         ];
 
         $unaliased = $this->countUnaliasedAggregations($aggregations, $opMap);
@@ -92,37 +90,54 @@ trait GroupingTrait
         $template = [];
 
         foreach ($aggregations as $operation => $fields) {
-            if (is_string($fields)) {
-                $fields = [$fields];
-            } elseif (!is_array($fields)) {
+            $fieldList = is_string($fields) ? [$fields] : (is_array($fields) ? $fields : null);
+            if ($fieldList === null) {
                 continue;
             }
+
             $op = strtolower((string)$operation);
-
-            foreach ($fields as $key => $fieldOrAlias) {
-                if (is_int($key)) {
-                    $field = $fieldOrAlias;
-                    $out = ($unaliased[$field] ?? 0) > 1 ? "{$field}_({$op})" : $field;
-                } else {
-                    $field = $key;
-                    $out = $fieldOrAlias;
-                }
-
-                $opCode = $opMap[$op];
-                if ($opCode === self::AGG_COUNT && $field === '*') {
-                    $opCode = self::AGG_COUNT_ALL;
-                }
-
-                $specs[] = [$opCode, $field, $out];
-                $template[$out] = match ($opCode) {
-                    self::AGG_SUM => 0.0,
-                    self::AGG_COUNT, self::AGG_COUNT_ALL, self::AGG_AVG => 0,
-                    default => null,
-                };
+            foreach ($fieldList as $key => $fieldOrAlias) {
+                [$spec, $out, $init] = $this->resolveAggregationEntry($key, $fieldOrAlias, $op, $opMap, $unaliased);
+                $specs[] = $spec;
+                $template[$out] = $init;
             }
         }
 
         return [$specs, $template];
+    }
+
+    /**
+     * @param array<string, int> $opMap
+     * @param array<string, int> $unaliased
+     * @return array{0: array{0:int,1:string,2:string}, 1: string, 2: mixed}
+     */
+    private function resolveAggregationEntry(
+        int|string $key,
+        string $fieldOrAlias,
+        string $op,
+        array $opMap,
+        array $unaliased
+    ): array {
+        if (is_int($key)) {
+            $field = $fieldOrAlias;
+            $out = ($unaliased[$field] ?? 0) > 1 ? "{$field}_({$op})" : $field;
+        } else {
+            $field = $key;
+            $out = $fieldOrAlias;
+        }
+
+        $opCode = $opMap[$op];
+        if ($opCode === LinqInternal::AGG_COUNT && $field === '*') {
+            $opCode = LinqInternal::AGG_COUNT_ALL;
+        }
+
+        $init = match ($opCode) {
+            LinqInternal::AGG_SUM => 0.0,
+            LinqInternal::AGG_COUNT, LinqInternal::AGG_COUNT_ALL, LinqInternal::AGG_AVG => 0,
+            default => null,
+        };
+
+        return [[$opCode, $field, $out], $out, $init];
     }
 
     /**
@@ -158,7 +173,7 @@ trait GroupingTrait
     private function buildCompositeKey(array $item, array $fields): string
     {
         if (count($fields) === 1) {
-            return (string)$this->encodeHashKey($item[$fields[0]] ?? null);
+            return (string)LinqInternal::encodeHashKey($item[$fields[0]] ?? null);
         }
 
         $keyParts = [];
@@ -188,21 +203,12 @@ trait GroupingTrait
 
         foreach ($this->data as $item) {
             $v = $item[$sumField] ?? null;
-            if (is_int($v) || is_float($v)) {
-                $num = $v;
-            } elseif ($v === null) {
-                if (!array_key_exists($sumField, $item)) {
-                    throw new InvalidArgumentException("Missing field '{$sumField}' in groupBy aggregation.");
-                }
-                $num = 0;
-            } elseif (!$strict && is_string($v) && is_numeric($v)) {
-                $num = $v + 0;
-            } else {
-                throw new InvalidArgumentException("Invalid non-numeric value in groupBy sum for field '{$sumField}'.");
-            }
+            $num = (is_int($v) || is_float($v))
+                ? $v
+                : $this->resolveNonNativeSumValue($v, $item, $sumField, $strict);
 
             $val = $item[$groupField] ?? null;
-            $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
+            $gk = is_int($val) || is_string($val) ? $val : LinqInternal::encodeHashKey($val);
 
             if (isset($groups[$gk])) {
                 $groups[$gk][$outField] += $num;
@@ -211,22 +217,44 @@ trait GroupingTrait
             }
         }
 
-        foreach ($groups as $g) {
-            if (!is_finite($g[$outField])) {
-                throw new InvalidArgumentException("groupBy sum field '{$outField}' produced a non-finite result.");
-            }
-        }
+        $this->assertFiniteGroupField($groups, $outField);
 
         return array_values($groups);
     }
 
     /**
+     * @param array<string, mixed> $item
+     */
+    private function resolveNonNativeSumValue(mixed $v, array $item, string $sumField, bool $strict): int|float
+    {
+        if ($v === null) {
+            if (!array_key_exists($sumField, $item)) {
+                throw new InvalidArgumentException("Missing field '{$sumField}' in groupBy aggregation.");
+            }
+            return 0;
+        }
+
+        if (!$strict && is_string($v) && is_numeric($v)) {
+            return $v + 0;
+        }
+
+        throw new InvalidArgumentException("Invalid non-numeric value in groupBy sum for field '{$sumField}'.");
+    }
+
+    /**
+     * @param array<int|string, array<string, mixed>> $groups
+     */
+    private function assertFiniteGroupField(array $groups, string $outField): void
+    {
+        foreach ($groups as $g) {
+            if (!is_finite($g[$outField])) {
+                throw new InvalidArgumentException("groupBy sum field '{$outField}' produced a non-finite result.");
+            }
+        }
+    }
+
+    /**
      * Agrupamento padrão (sem agregações explícitas), em uma única passada.
-     *
-     * Regra por tipo PHP (nunca pelo conteúdo da string):
-     * - `int` e `float`: somados (resultado `float`).
-     * - Qualquer outro tipo, inclusive strings numéricas como CPF/CEP: maior valor do grupo.
-     * - `null`: ignorado (a coluna permanece no resultado como null se não houver outro valor).
      *
      * @param list<string> $groupingFields
      * @return list<array<string, mixed>>
@@ -235,64 +263,11 @@ trait GroupingTrait
      */
     private function accumulateDefaultGroups(array $groupingFields): array
     {
-        $groups = [];
         $groupingMap = array_flip($groupingFields);
-        $fieldCount = count($groupingFields);
-        $single = $groupingFields[0] ?? null;
 
-        foreach ($this->data as $item) {
-            // 1) Resolve o grupo (única parte que varia conforme o nº de campos)
-            if ($fieldCount === 1) {
-                $val = $item[$single] ?? null;
-                $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
-                $groups[$gk] ??= [$single => $val];
-            } elseif ($fieldCount === 0) {
-                $gk = 0;
-                $groups[0] ??= [];
-            } else {
-                $gk = $this->buildCompositeKey($item, $groupingFields);
-                if (!isset($groups[$gk])) {
-                    $header = [];
-                    foreach ($groupingFields as $f) {
-                        $header[$f] = $item[$f] ?? null;
-                    }
-                    $groups[$gk] = $header;
-                }
-            }
-
-            // 2) Agrega as colunas que não são chave de grupo
-            $row = &$groups[$gk];
-
-            foreach ($item as $key => $value) {
-                if (isset($groupingMap[$key])) {
-                    continue;
-                }
-
-                if (is_int($value) || is_float($value)) {
-                    $cur = $row[$key] ?? 0.0;
-                    if (!is_float($cur)) {
-                        throw new InvalidArgumentException(
-                            "groupBy: column '{$key}' mixes numeric and non-numeric values; use explicit aggregations."
-                        );
-                    }
-                    $row[$key] = $cur + $value;
-                } elseif ($value === null) {
-                    $row[$key] ??= null; // garante a coluna no resultado
-                } else {
-                    $cur = $row[$key] ?? null;
-                    if ($cur === null) {
-                        $row[$key] = $value;
-                    } elseif (is_float($cur)) {
-                        throw new InvalidArgumentException(
-                            "groupBy: column '{$key}' mixes numeric and non-numeric values; use explicit aggregations."
-                        );
-                    } elseif ($value > $cur) {
-                        $row[$key] = $value;
-                    }
-                }
-            }
-        }
-        unset($row);
+        $groups = count($groupingFields) === 1
+            ? $this->accumulateDefaultGroupsSingleKey($groupingFields[0], $groupingMap)
+            : $this->accumulateDefaultGroupsMultiKey($groupingFields, $groupingMap);
 
         $this->validateDefaultGroupSums($groups, $groupingMap);
 
@@ -300,11 +275,107 @@ trait GroupingTrait
     }
 
     /**
+     * @param array<string, int> $groupingMap
+     * @return array<int|string, array<string, mixed>>
+     */
+    private function accumulateDefaultGroupsSingleKey(string $single, array $groupingMap): array
+    {
+        $groups = [];
+
+        foreach ($this->data as $item) {
+            $val = $item[$single] ?? null;
+            $gk = is_int($val) || is_string($val) ? $val : LinqInternal::encodeHashKey($val);
+            $groups[$gk] ??= [$single => $val];
+
+            $row = &$groups[$gk];
+            $this->accumulateDefaultRow($row, $item, $groupingMap);
+        }
+        unset($row);
+
+        return $groups;
+    }
+
+    /**
+     * @param list<string> $groupingFields
+     * @param array<string, int> $groupingMap
+     * @return array<int|string, array<string, mixed>>
+     */
+    private function accumulateDefaultGroupsMultiKey(array $groupingFields, array $groupingMap): array
+    {
+        $groups = [];
+        $hasKeys = $groupingFields !== [];
+
+        foreach ($this->data as $item) {
+            if (!$hasKeys) {
+                $gk = 0;
+                $groups[0] ??= [];
+            } else {
+                $gk = $this->buildCompositeKey($item, $groupingFields);
+                $groups[$gk] ??= $this->initCompositeGroupHeader($item, $groupingFields);
+            }
+
+            $row = &$groups[$gk];
+            $this->accumulateDefaultRow($row, $item, $groupingMap);
+        }
+        unset($row);
+
+        return $groups;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $item
+     * @param array<string, int> $groupingMap
+     */
+    private function accumulateDefaultRow(array &$row, array $item, array $groupingMap): void
+    {
+        foreach ($item as $key => $value) {
+            if (isset($groupingMap[$key])) {
+                continue;
+            }
+
+            if (is_int($value) || is_float($value)) {
+                $cur = $row[$key] ?? 0.0;
+                if (!is_float($cur)) {
+                    throw new InvalidArgumentException(
+                        "groupBy: column '{$key}' mixes numeric and non-numeric values; use explicit aggregations."
+                    );
+                }
+                $row[$key] = $cur + $value;
+            } elseif ($value === null) {
+                $row[$key] ??= null;
+            } else {
+                $cur = $row[$key] ?? null;
+                if ($cur === null) {
+                    $row[$key] = $value;
+                } elseif (is_float($cur)) {
+                    throw new InvalidArgumentException(
+                        "groupBy: column '{$key}' mixes numeric and non-numeric values; use explicit aggregations."
+                    );
+                } elseif ($value > $cur) {
+                    $row[$key] = $value;
+                }
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $item
+     * @param list<string> $groupingFields
+     * @return array<string, mixed>
+     */
+    private function initCompositeGroupHeader(array $item, array $groupingFields): array
+    {
+        $header = [];
+        foreach ($groupingFields as $f) {
+            $header[$f] = $item[$f] ?? null;
+        }
+
+        return $header;
+    }
+
+    /**
      * Executa o agrupamento com agregações compiladas, em uma única passada.
-     *
-     * Para `avg`, o contador de valores válidos de cada grupo fica numa chave interna da própria linha
-     * (`"\0n:<alias>"`), removida na finalização. Isso evita um array de contadores por grupo, que
-     * dobrava o consumo de memória em agrupamentos de alta cardinalidade.
      *
      * @param list<string> $groupingFields
      * @param list<array{0: int, 1: string, 2: string}> $specs [opCode, campoOrigem, campoSaida]
@@ -317,103 +388,121 @@ trait GroupingTrait
         array $template,
         bool $strict
     ): array {
+        [$sumOuts, $avgOuts, $cntKeys, $template] = $this->prepareCustomGroupMeta($specs, $template);
+
         $groups = [];
-        $sumOuts = [];
-        $avgOuts = [];
-
-        foreach ($specs as [$op, , $out]) {
-            if ($op === self::AGG_SUM) {
-                $sumOuts[] = $out;
-            } elseif ($op === self::AGG_AVG) {
-                $avgOuts[] = $out;
-            }
-        }
-
-        // Contadores internos de avg (chave oculta por campo de saída)
-        $cntKeys = [];
-        foreach ($avgOuts as $avgOut) {
-            $cntKeys[$avgOut] = "\0n:" . $avgOut;
-            $template[$cntKeys[$avgOut]] = 0;
-        }
-
         $fieldCount = count($groupingFields);
         $single = $groupingFields[0] ?? null;
 
         foreach ($this->data as $item) {
-            // 1) Resolve o grupo (única parte que varia conforme o nº de campos)
             if ($fieldCount === 1) {
                 $val = $item[$single] ?? null;
-                $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
+                $gk = is_int($val) || is_string($val) ? $val : LinqInternal::encodeHashKey($val);
                 $groups[$gk] ??= array_replace([$single => $val], $template);
             } elseif ($fieldCount === 0) {
                 $gk = 0;
                 $groups[0] ??= $template;
             } else {
                 $gk = $this->buildCompositeKey($item, $groupingFields);
-                if (!isset($groups[$gk])) {
-                    $header = [];
-                    foreach ($groupingFields as $f) {
-                        $header[$f] = $item[$f] ?? null;
-                    }
-                    $groups[$gk] = array_replace($header, $template);
-                }
+                $groups[$gk] ??= array_replace($this->initCompositeGroupHeader($item, $groupingFields), $template);
             }
 
-            // 2) Agrega (corpo único, sem duplicação)
             $row = &$groups[$gk];
-
-            foreach ($specs as [$op, $field, $out]) {
-                if ($op === self::AGG_COUNT_ALL) {
-                    $row[$out]++;
-                    continue;
-                }
-
-                $v = $item[$field] ?? null;
-                if ($v === null && !array_key_exists($field, $item)) {
-                    throw new InvalidArgumentException("Missing field '{$field}' in groupBy aggregation.");
-                }
-
-                if ($op === self::AGG_SUM) {
-                    if (is_int($v) || is_float($v)) {
-                        $row[$out] += $v;
-                    } elseif (!$strict && is_string($v) && is_numeric($v)) {
-                        $row[$out] += $v + 0;
-                    } elseif ($v !== null) {
-                        throw new InvalidArgumentException("Invalid non-numeric value in groupBy sum for field '{$field}'.");
-                    }
-                } elseif ($op === self::AGG_COUNT) {
-                    // Semântica SQL: COUNT(campo) ignora null
-                    if ($v !== null) {
-                        $row[$out]++;
-                    }
-                } elseif ($op === self::AGG_MAX) {
-                    if ($v !== null && ($row[$out] === null || $v > $row[$out])) {
-                        $row[$out] = $v;
-                    }
-                } elseif ($op === self::AGG_MIN) {
-                    if ($v !== null && ($row[$out] === null || $v < $row[$out])) {
-                        $row[$out] = $v;
-                    }
-                } elseif ($v !== null) { // AGG_AVG
-                    if (is_int($v) || is_float($v)) {
-                        $row[$out] += $v;
-                    } elseif (!$strict && is_string($v) && is_numeric($v)) {
-                        $row[$out] += $v + 0;
-                    } else {
-                        throw new InvalidArgumentException("Invalid non-numeric value in groupBy avg for field '{$field}'.");
-                    }
-                    $row[$cntKeys[$out]]++;
-                }
-            }
+            $this->accumulateCustomRow($row, $item, $specs, $cntKeys, $strict);
         }
         unset($row);
 
-        // 3) Finalização: valida overflow dos totais e resolve as médias
         if ($sumOuts !== [] || $avgOuts !== []) {
             $this->finalizeCustomGroupAggregations($groups, $sumOuts, $avgOuts, $cntKeys);
         }
 
         return array_values($groups);
+    }
+
+    /**
+     * @param list<array{0: int, 1: string, 2: string}> $specs
+     * @param array<string, mixed> $template
+     * @return array{0: list<string>, 1: list<string>, 2: array<string, string>, 3: array<string, mixed>}
+     */
+    private function prepareCustomGroupMeta(array $specs, array $template): array
+    {
+        $sumOuts = [];
+        $avgOuts = [];
+
+        foreach ($specs as [$op, , $out]) {
+            if ($op === LinqInternal::AGG_SUM) {
+                $sumOuts[] = $out;
+            } elseif ($op === LinqInternal::AGG_AVG) {
+                $avgOuts[] = $out;
+            }
+        }
+
+        $cntKeys = [];
+        foreach ($avgOuts as $avgOut) {
+            $cntKeys[$avgOut] = "\0n:" . $avgOut;
+            $template[$cntKeys[$avgOut]] = 0;
+        }
+
+        return [$sumOuts, $avgOuts, $cntKeys, $template];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $item
+     * @param list<array{0: int, 1: string, 2: string}> $specs
+     * @param array<string, string> $cntKeys
+     */
+    private function accumulateCustomRow(array &$row, array $item, array $specs, array $cntKeys, bool $strict): void
+    {
+        foreach ($specs as [$op, $field, $out]) {
+            if ($op === LinqInternal::AGG_COUNT_ALL) {
+                $row[$out]++;
+                continue;
+            }
+
+            $v = $item[$field] ?? null;
+            if ($v === null && !array_key_exists($field, $item)) {
+                throw new InvalidArgumentException("Missing field '{$field}' in groupBy aggregation.");
+            }
+
+            switch ($op) {
+                case LinqInternal::AGG_SUM:
+                    if ($v !== null) {
+                        $row[$out] += (is_int($v) || is_float($v)) ? $v : $this->resolveNonNativeGroupValue($v, $field, 'sum', $strict);
+                    }
+                    break;
+                case LinqInternal::AGG_COUNT:
+                    if ($v !== null) {
+                        $row[$out]++;
+                    }
+                    break;
+                case LinqInternal::AGG_MAX:
+                    if ($v !== null && ($row[$out] === null || $v > $row[$out])) {
+                        $row[$out] = $v;
+                    }
+                    break;
+                case LinqInternal::AGG_MIN:
+                    if ($v !== null && ($row[$out] === null || $v < $row[$out])) {
+                        $row[$out] = $v;
+                    }
+                    break;
+                default: // AGG_AVG
+                    if ($v !== null) {
+                        $row[$out] += (is_int($v) || is_float($v)) ? $v : $this->resolveNonNativeGroupValue($v, $field, 'avg', $strict);
+                        $row[$cntKeys[$out]]++;
+                    }
+                    break;
+            }
+        }
+    }
+
+    private function resolveNonNativeGroupValue(mixed $v, string $field, string $opName, bool $strict): int|float
+    {
+        if (!$strict && is_string($v) && is_numeric($v)) {
+            return $v + 0;
+        }
+
+        throw new InvalidArgumentException("Invalid non-numeric value in groupBy {$opName} for field '{$field}'.");
     }
 
     /**

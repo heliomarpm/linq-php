@@ -37,37 +37,33 @@ trait ProjectionTrait
     {
         if (is_string($selectors)) {
             $selectors = [$selectors];
-        } elseif (!is_array($selectors)) {
-            return $this->projectWithCallable($selectors);
         }
 
-        if ($selectors === []) {
-            return $this;
+        if (!is_array($selectors)) {
+            return $this->projectWithCallable($selectors);
         }
 
         if (count($selectors) === 2 && isset($selectors[0]) && is_object($selectors[0]) && is_callable($selectors)) {
             return $this->projectWithCallable($selectors);
         }
 
-        if (array_is_list($selectors)) {
-            $projected = $this->selectColumnList($selectors, $strict);
+        if ($selectors !== []) {
+            $projected = array_is_list($selectors) ? $this->selectColumnList($selectors, $strict) : null;
             if ($projected !== null) {
                 $this->data = $projected;
-                return $this;
+            } else {
+                $hasComputed = false;
+                foreach ($selectors as $aliasOrField) {
+                    if (LinqInternal::isCallableObjectOrArray($aliasOrField)) {
+                        $hasComputed = true;
+                        break;
+                    }
+                }
+                $this->data = $hasComputed
+                    ? $this->selectComputedPlan($selectors, $strict)
+                    : $this->selectAliasedColumns($selectors, $strict);
             }
         }
-
-        $hasComputed = false;
-        foreach ($selectors as $aliasOrField) {
-            if ($this->isCallableObjectOrArray($aliasOrField)) {
-                $hasComputed = true;
-                break;
-            }
-        }
-
-        $this->data = $hasComputed
-            ? $this->selectComputedPlan($selectors, $strict)
-            : $this->selectAliasedColumns($selectors, $strict);
 
         return $this;
     }
@@ -105,7 +101,7 @@ trait ProjectionTrait
     {
         if (is_string($keySelector)) {
             $this->data = $this->distinctByColumn($keySelector);
-        } elseif ($this->isCallableObjectOrArray($keySelector)) {
+        } elseif (LinqInternal::isCallableObjectOrArray($keySelector)) {
             $this->data = $this->distinctByCallable($keySelector);
         } else {
             $this->data = $this->distinctFullRow();
@@ -302,7 +298,7 @@ trait ProjectionTrait
     public function indexBy(string|callable $keySelector): array
     {
         $indexed = [];
-        $isCallable = $this->isCallableObjectOrArray($keySelector);
+        $isCallable = LinqInternal::isCallableObjectOrArray($keySelector);
 
         foreach ($this->data as $item) {
             if ($isCallable) {
@@ -412,42 +408,74 @@ trait ProjectionTrait
 
         /** @var list<string> $stringSelectors */
         $stringSelectors = $selectors;
-        $resultItems = [];
 
         if ($selCount === 1) {
-            $col = $stringSelectors[0];
-            foreach ($this->data as $item) {
-                if (!array_key_exists($col, $item)) {
-                    throw new InvalidArgumentException(
-                        self::ERR_SELECT_STRICT_MISSING . $col
-                    );
-                }
-                $resultItems[] = [$col => $item[$col]];
-            }
-        } elseif ($strict) {
-            $selectorKeys = array_flip($stringSelectors);
-            foreach ($this->data as $item) {
-                $missingKeys = array_diff_key($selectorKeys, $item);
-                if ($missingKeys !== []) {
-                    throw new InvalidArgumentException(
-                        self::ERR_SELECT_STRICT_MISSING . implode(', ', array_keys($missingKeys))
-                    );
-                }
+            return $this->selectColumnListStrictSingle($stringSelectors[0]);
+        }
 
-                $row = [];
-                foreach ($stringSelectors as $col) {
-                    $row[$col] = $item[$col];
-                }
-                $resultItems[] = $row;
+        return $strict
+            ? $this->selectColumnListStrictMulti($stringSelectors)
+            : $this->selectColumnListPermissive($stringSelectors);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function selectColumnListStrictSingle(string $col): array
+    {
+        $resultItems = [];
+        foreach ($this->data as $item) {
+            if (!array_key_exists($col, $item)) {
+                throw new InvalidArgumentException(
+                    LinqInternal::ERR_SELECT_STRICT_MISSING . $col
+                );
             }
-        } else {
-            foreach ($this->data as $item) {
-                $row = [];
-                foreach ($stringSelectors as $col) {
-                    $row[$col] = $item[$col] ?? null;
-                }
-                $resultItems[] = $row;
+            $resultItems[] = [$col => $item[$col]];
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @param list<string> $stringSelectors
+     * @return list<array<string, mixed>>
+     */
+    private function selectColumnListStrictMulti(array $stringSelectors): array
+    {
+        $selectorKeys = array_flip($stringSelectors);
+        $resultItems = [];
+
+        foreach ($this->data as $item) {
+            $missingKeys = array_diff_key($selectorKeys, $item);
+            if ($missingKeys !== []) {
+                throw new InvalidArgumentException(
+                    LinqInternal::ERR_SELECT_STRICT_MISSING . implode(', ', array_keys($missingKeys))
+                );
             }
+
+            $row = [];
+            foreach ($stringSelectors as $col) {
+                $row[$col] = $item[$col];
+            }
+            $resultItems[] = $row;
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @param list<string> $stringSelectors
+     * @return list<array<string, mixed>>
+     */
+    private function selectColumnListPermissive(array $stringSelectors): array
+    {
+        $resultItems = [];
+        foreach ($this->data as $item) {
+            $row = [];
+            foreach ($stringSelectors as $col) {
+                $row[$col] = $item[$col] ?? null;
+            }
+            $resultItems[] = $row;
         }
 
         return $resultItems;
@@ -459,41 +487,50 @@ trait ProjectionTrait
      */
     private function selectColumnListUnrolled(array $selectors, int $selCount): ?array
     {
-        $resultItems = null;
+        if ($selCount < 1 || $selCount > 4) {
+            return null;
+        }
 
-        if ($selCount === 1 && is_string($selectors[0])) {
-            $c0 = $selectors[0];
-            $resultItems = [];
-            foreach ($this->data as $item) {
-                $resultItems[] = [$c0 => $item[$c0] ?? null];
+        foreach ($selectors as $sel) {
+            if (!is_string($sel)) {
+                return null;
             }
-        } elseif ($selCount === 2 && is_string($selectors[0]) && is_string($selectors[1])) {
-            [$c0, $c1] = $selectors;
-            $resultItems = [];
-            foreach ($this->data as $item) {
-                $resultItems[] = [$c0 => $item[$c0] ?? null, $c1 => $item[$c1] ?? null];
-            }
-        } elseif ($selCount === 3 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2])) {
-            [$c0, $c1, $c2] = $selectors;
-            $resultItems = [];
-            foreach ($this->data as $item) {
-                $resultItems[] = [
-                    $c0 => $item[$c0] ?? null,
-                    $c1 => $item[$c1] ?? null,
-                    $c2 => $item[$c2] ?? null,
-                ];
-            }
-        } elseif ($selCount === 4 && is_string($selectors[0]) && is_string($selectors[1]) && is_string($selectors[2]) && is_string($selectors[3])) {
-            [$c0, $c1, $c2, $c3] = $selectors;
-            $resultItems = [];
-            foreach ($this->data as $item) {
-                $resultItems[] = [
-                    $c0 => $item[$c0] ?? null,
-                    $c1 => $item[$c1] ?? null,
-                    $c2 => $item[$c2] ?? null,
-                    $c3 => $item[$c3] ?? null,
-                ];
-            }
+        }
+
+        /** @var list<string> $cols */
+        $cols = $selectors;
+        $resultItems = [];
+
+        switch ($selCount) {
+            case 1:
+                $c0 = $cols[0];
+                foreach ($this->data as $item) {
+                    $resultItems[] = [$c0 => $item[$c0] ?? null];
+                }
+                break;
+            case 2:
+                [$c0, $c1] = $cols;
+                foreach ($this->data as $item) {
+                    $resultItems[] = [$c0 => $item[$c0] ?? null, $c1 => $item[$c1] ?? null];
+                }
+                break;
+            case 3:
+                [$c0, $c1, $c2] = $cols;
+                foreach ($this->data as $item) {
+                    $resultItems[] = [$c0 => $item[$c0] ?? null, $c1 => $item[$c1] ?? null, $c2 => $item[$c2] ?? null];
+                }
+                break;
+            default:
+                [$c0, $c1, $c2, $c3] = $cols;
+                foreach ($this->data as $item) {
+                    $resultItems[] = [
+                        $c0 => $item[$c0] ?? null,
+                        $c1 => $item[$c1] ?? null,
+                        $c2 => $item[$c2] ?? null,
+                        $c3 => $item[$c3] ?? null,
+                    ];
+                }
+                break;
         }
 
         return $resultItems;
@@ -505,59 +542,26 @@ trait ProjectionTrait
      */
     private function selectAliasedColumns(array $selectors, bool $strict): array
     {
-        /** @var array<string, string> $mapping */
-        $mapping = [];
-        foreach ($selectors as $origKey => $aliasOrField) {
-            if (!is_string($aliasOrField)) {
-                throw new InvalidArgumentException('Select field or alias must be a string or callable.');
-            }
-            if (is_int($origKey)) {
-                $mapping[$aliasOrField] = $aliasOrField;
-            } else {
-                $mapping[$origKey] = $aliasOrField;
-            }
+        $mapping = $this->buildAliasMapping($selectors);
+
+        if ($strict) {
+            return $this->selectAliasedStrict($mapping);
         }
 
         $resultItems = [];
-
-        if ($strict) {
-            $origKeysFlip = array_flip(array_keys($mapping));
-            foreach ($this->data as $item) {
-                $missingKeys = array_diff_key($origKeysFlip, $item);
-                if ($missingKeys !== []) {
-                    throw new InvalidArgumentException(
-                        self::ERR_SELECT_STRICT_MISSING . implode(', ', array_keys($missingKeys))
-                    );
-                }
-
-                $selectedItem = [];
-                foreach ($mapping as $origField => $aliasField) {
-                    $selectedItem[$aliasField] = $item[$origField];
-                }
-                $resultItems[] = $selectedItem;
-            }
-
-            return $resultItems;
-        }
-
         $mapCount = count($mapping);
+
         if ($mapCount === 2) {
             $origFields = array_keys($mapping);
-            $s0 = $origFields[0];
-            $s1 = $origFields[1];
+            [$s0, $s1] = $origFields;
             $a0 = $mapping[$s0];
             $a1 = $mapping[$s1];
             foreach ($this->data as $item) {
-                $resultItems[] = [
-                    $a0 => $item[$s0] ?? null,
-                    $a1 => $item[$s1] ?? null,
-                ];
+                $resultItems[] = [$a0 => $item[$s0] ?? null, $a1 => $item[$s1] ?? null];
             }
         } elseif ($mapCount === 3) {
             $origFields = array_keys($mapping);
-            $s0 = $origFields[0];
-            $s1 = $origFields[1];
-            $s2 = $origFields[2];
+            [$s0, $s1, $s2] = $origFields;
             $a0 = $mapping[$s0];
             $a1 = $mapping[$s1];
             $a2 = $mapping[$s2];
@@ -583,17 +587,87 @@ trait ProjectionTrait
 
     /**
      * @param array<int|string, mixed> $selectors
+     * @return array<string, string>
+     */
+    private function buildAliasMapping(array $selectors): array
+    {
+        $mapping = [];
+        foreach ($selectors as $origKey => $aliasOrField) {
+            if (!is_string($aliasOrField)) {
+                throw new InvalidArgumentException('Select field or alias must be a string or callable.');
+            }
+            $mapping[is_int($origKey) ? $aliasOrField : $origKey] = $aliasOrField;
+        }
+
+        return $mapping;
+    }
+
+    /**
+     * @param array<string, string> $mapping
+     * @return list<array<string, mixed>>
+     */
+    private function selectAliasedStrict(array $mapping): array
+    {
+        $origKeysFlip = array_flip(array_keys($mapping));
+        $resultItems = [];
+
+        foreach ($this->data as $item) {
+            $missingKeys = array_diff_key($origKeysFlip, $item);
+            if ($missingKeys !== []) {
+                throw new InvalidArgumentException(
+                    LinqInternal::ERR_SELECT_STRICT_MISSING . implode(', ', array_keys($missingKeys))
+                );
+            }
+
+            $selectedItem = [];
+            foreach ($mapping as $origField => $aliasField) {
+                $selectedItem[$aliasField] = $item[$origField];
+            }
+            $resultItems[] = $selectedItem;
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @param array<int|string, mixed> $selectors
      * @return list<array<string, mixed>>
      */
     private function selectComputedPlan(array $selectors, bool $strict): array
     {
-        /** @var list<array{type: 'field'|'computed', source: string|null, alias: string, callable: callable|null}> $plan */
+        [$plan, $requiredSourceFields] = $this->compileComputedPlan($selectors);
+
+        if ($strict) {
+            return $this->executeComputedPlanStrict($plan, $requiredSourceFields);
+        }
+
+        $resultItems = [];
+        foreach ($this->data as $item) {
+            $selectedItem = [];
+            foreach ($plan as $entry) {
+                if ($entry['type'] === 'computed' && $entry['callable'] !== null) {
+                    $selectedItem[$entry['alias']] = ($entry['callable'])($item);
+                } elseif ($entry['source'] !== null) {
+                    $selectedItem[$entry['alias']] = $item[$entry['source']] ?? null;
+                }
+            }
+            $resultItems[] = $selectedItem;
+        }
+
+        return $resultItems;
+    }
+
+    /**
+     * @param array<int|string, mixed> $selectors
+     * @return array{0: list<array{type: 'field'|'computed', source: string|null, alias: string, callable: callable|null}>, 1: list<string>}
+     */
+    private function compileComputedPlan(array $selectors): array
+    {
         $plan = [];
-        /** @var list<string> $requiredSourceFields */
         $requiredSourceFields = [];
 
         foreach ($selectors as $origKey => $aliasOrField) {
-            if ($this->isCallableObjectOrArray($aliasOrField)) {
+            if (LinqInternal::isCallableObjectOrArray($aliasOrField)) {
                 if (!is_string($origKey) || $origKey === '') {
                     throw new InvalidArgumentException('Computed select columns must define a non-empty string alias.');
                 }
@@ -605,16 +679,8 @@ trait ProjectionTrait
                 ];
             } elseif (!is_string($aliasOrField)) {
                 throw new InvalidArgumentException('Select field or alias must be a string or callable.');
-            } elseif (is_int($origKey)) {
-                $plan[] = [
-                    'type' => 'field',
-                    'source' => $aliasOrField,
-                    'alias' => $aliasOrField,
-                    'callable' => null,
-                ];
-                $requiredSourceFields[] = $aliasOrField;
             } else {
-                $source = $origKey;
+                $source = is_int($origKey) ? $aliasOrField : $origKey;
                 $plan[] = [
                     'type' => 'field',
                     'source' => $source,
@@ -625,39 +691,33 @@ trait ProjectionTrait
             }
         }
 
+        return [$plan, $requiredSourceFields];
+    }
+
+    /**
+     * @param list<array{type: 'field'|'computed', source: string|null, alias: string, callable: callable|null}> $plan
+     * @param list<string> $requiredSourceFields
+     * @return list<array<string, mixed>>
+     */
+    private function executeComputedPlanStrict(array $plan, array $requiredSourceFields): array
+    {
+        $origKeysFlip = array_flip($requiredSourceFields);
         $resultItems = [];
 
-        if ($strict) {
-            $origKeysFlip = array_flip($requiredSourceFields);
-            foreach ($this->data as $item) {
-                $missingKeys = array_diff_key($origKeysFlip, $item);
-                if ($missingKeys !== []) {
-                    throw new InvalidArgumentException(
-                        self::ERR_SELECT_STRICT_MISSING . implode(', ', array_keys($missingKeys))
-                    );
-                }
-
-                $selectedItem = [];
-                foreach ($plan as $entry) {
-                    if ($entry['type'] === 'computed' && $entry['callable'] !== null) {
-                        $selectedItem[$entry['alias']] = ($entry['callable'])($item);
-                    } elseif ($entry['source'] !== null) {
-                        $selectedItem[$entry['alias']] = $item[$entry['source']];
-                    }
-                }
-                $resultItems[] = $selectedItem;
+        foreach ($this->data as $item) {
+            $missingKeys = array_diff_key($origKeysFlip, $item);
+            if ($missingKeys !== []) {
+                throw new InvalidArgumentException(
+                    LinqInternal::ERR_SELECT_STRICT_MISSING . implode(', ', array_keys($missingKeys))
+                );
             }
 
-            return $resultItems;
-        }
-
-        foreach ($this->data as $item) {
             $selectedItem = [];
             foreach ($plan as $entry) {
                 if ($entry['type'] === 'computed' && $entry['callable'] !== null) {
                     $selectedItem[$entry['alias']] = ($entry['callable'])($item);
                 } elseif ($entry['source'] !== null) {
-                    $selectedItem[$entry['alias']] = $item[$entry['source']] ?? null;
+                    $selectedItem[$entry['alias']] = $item[$entry['source']];
                 }
             }
             $resultItems[] = $selectedItem;
@@ -676,7 +736,7 @@ trait ProjectionTrait
 
         foreach ($this->data as $item) {
             $val = $item[$keySelector] ?? null;
-            $key = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
+            $key = is_int($val) || is_string($val) ? $val : LinqInternal::encodeHashKey($val);
             if (!isset($seenItems[$key])) {
                 $seenItems[$key] = true;
                 $resultItems[] = $item;
@@ -695,7 +755,7 @@ trait ProjectionTrait
         $resultItems = [];
 
         foreach ($this->data as $item) {
-            $key = $this->encodeHashKey($keySelector($item));
+            $key = LinqInternal::encodeHashKey($keySelector($item));
             if (!isset($seenItems[$key])) {
                 $seenItems[$key] = true;
                 $resultItems[] = $item;
@@ -732,11 +792,11 @@ trait ProjectionTrait
     private function resolveItemSetKey(array $item, string|callable|null $keySelector): int|string
     {
         if (is_string($keySelector)) {
-            return $this->encodeHashKey($item[$keySelector] ?? null);
+            return LinqInternal::encodeHashKey($item[$keySelector] ?? null);
         }
 
-        if ($this->isCallableObjectOrArray($keySelector)) {
-            return $this->encodeHashKey($keySelector($item));
+        if (LinqInternal::isCallableObjectOrArray($keySelector)) {
+            return LinqInternal::encodeHashKey($keySelector($item));
         }
 
         return serialize($item);

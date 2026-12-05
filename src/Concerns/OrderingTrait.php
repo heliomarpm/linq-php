@@ -50,16 +50,16 @@ trait OrderingTrait
 
         $isDesc = is_bool($descending) ? $descending : strtolower($descending) === 'desc';
 
-        if ($this->isCallableObjectOrArray($key)) {
+        if (LinqInternal::isCallableObjectOrArray($key)) {
             $this->sortWithCallable($key, $isDesc);
             return $this;
         }
 
-        $field = (string)$key;
+        $field = $key;
         $data = array_column($this->data, $field);
 
         if ($data === []) {
-            throw new InvalidArgumentException(self::ERR_SORT_FIELD_MISSING);
+            throw new InvalidArgumentException(LinqInternal::ERR_SORT_FIELD_MISSING);
         }
 
         if (!$isDesc) {
@@ -127,7 +127,7 @@ trait OrderingTrait
             return $this;
         }
 
-        if (is_string($fields) || $this->isCallableObjectOrArray($fields)) {
+        if (is_string($fields) || LinqInternal::isCallableObjectOrArray($fields)) {
             return $this->orderByKey($fields);
         }
 
@@ -138,28 +138,13 @@ trait OrderingTrait
 
         $sortOrders = [];
         foreach ($fields as $key => $value) {
-            $callable = null;
-            $sort = SORT_ASC;
-            $field = null;
-
-            if ($this->isCallableObjectOrArray($value)) {
-                $callable = $value;
-            } elseif (is_array($value) && isset($value[0]) && $this->isCallableObjectOrArray($value[0])) {
-                $callable = $value[0];
-                $sort = $this->resolveSortDirection($value[1] ?? false);
-            } elseif (is_numeric($key)) {
-                $field = (string)$value;
-            } else {
-                $field = $key;
-                $sort = $this->resolveSortDirection($value);
-            }
-
+            [$callable, $field, $sort] = $this->parseOrderByEntry($key, $value);
             if ($callable !== null) {
                 $column = $this->extractOrderByColumn($callable);
             } else {
                 $column = array_column($this->data, (string)$field);
                 if ($column === []) {
-                    throw new InvalidArgumentException(self::ERR_SORT_FIELD_MISSING);
+                    throw new InvalidArgumentException(LinqInternal::ERR_SORT_FIELD_MISSING);
                 }
             }
 
@@ -174,6 +159,26 @@ trait OrderingTrait
         }
         array_multisort($firstSortOrder, ...$sortOrders);
         return $this;
+    }
+
+    /**
+     * @return array{0: callable|null, 1: string|null, 2: int}
+     */
+    private function parseOrderByEntry(int|string $key, mixed $value): array
+    {
+        if (LinqInternal::isCallableObjectOrArray($value)) {
+            return [$value, null, SORT_ASC];
+        }
+
+        if (is_array($value) && isset($value[0]) && LinqInternal::isCallableObjectOrArray($value[0])) {
+            return [$value[0], null, $this->resolveSortDirection($value[1] ?? false)];
+        }
+
+        if (is_numeric($key)) {
+            return [null, (string)$value, SORT_ASC];
+        }
+
+        return [null, $key, $this->resolveSortDirection($value)];
     }
 
     private function getCallableParamCount(callable $callable): int
@@ -205,7 +210,7 @@ trait OrderingTrait
      */
     private function extractOrderByColumn(mixed $fieldOrCallable): array
     {
-        if ($this->isCallableObjectOrArray($fieldOrCallable)) {
+        if (LinqInternal::isCallableObjectOrArray($fieldOrCallable)) {
             if ($this->getCallableParamCount($fieldOrCallable) === 2) {
                 throw new InvalidArgumentException(
                     'Comparator callables with two parameters cannot be combined with multiple fields in orderBy.'
@@ -214,7 +219,7 @@ trait OrderingTrait
             return array_map($fieldOrCallable, $this->data);
         }
 
-        throw new InvalidArgumentException(self::ERR_SORT_FIELD_MISSING);
+        throw new InvalidArgumentException(LinqInternal::ERR_SORT_FIELD_MISSING);
     }
 
     /**
@@ -232,9 +237,9 @@ trait OrderingTrait
         $candCallable = null;
         $candDir = false;
 
-        if ($this->isCallableObjectOrArray($firstValue)) {
+        if (LinqInternal::isCallableObjectOrArray($firstValue)) {
             $candCallable = $firstValue;
-        } elseif (is_array($firstValue) && isset($firstValue[0]) && $this->isCallableObjectOrArray($firstValue[0])) {
+        } elseif (is_array($firstValue) && isset($firstValue[0]) && LinqInternal::isCallableObjectOrArray($firstValue[0])) {
             $candCallable = $firstValue[0];
             $candDir = $firstValue[1] ?? false;
         }
