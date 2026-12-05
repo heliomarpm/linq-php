@@ -104,7 +104,7 @@ trait GroupingTrait
                     $field = $fieldOrAlias;
                     $out = ($unaliased[$field] ?? 0) > 1 ? "{$field}_({$op})" : $field;
                 } else {
-                    $field = (string)$key;
+                    $field = $key;
                     $out = $fieldOrAlias;
                 }
 
@@ -245,14 +245,10 @@ trait GroupingTrait
             if ($fieldCount === 1) {
                 $val = $item[$single] ?? null;
                 $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
-                if (!isset($groups[$gk])) {
-                    $groups[$gk] = [$single => $val];
-                }
+                $groups[$gk] ??= [$single => $val];
             } elseif ($fieldCount === 0) {
                 $gk = 0;
-                if (!isset($groups[0])) {
-                    $groups[0] = [];
-                }
+                $groups[0] ??= [];
             } else {
                 $gk = $this->buildCompositeKey($item, $groupingFields);
                 if (!isset($groups[$gk])) {
@@ -348,14 +344,10 @@ trait GroupingTrait
             if ($fieldCount === 1) {
                 $val = $item[$single] ?? null;
                 $gk = is_int($val) || is_string($val) ? $val : $this->encodeHashKey($val);
-                if (!isset($groups[$gk])) {
-                    $groups[$gk] = array_replace([$single => $val], $template);
-                }
+                $groups[$gk] ??= array_replace([$single => $val], $template);
             } elseif ($fieldCount === 0) {
                 $gk = 0;
-                if (!isset($groups[0])) {
-                    $groups[0] = $template;
-                }
+                $groups[0] ??= $template;
             } else {
                 $gk = $this->buildCompositeKey($item, $groupingFields);
                 if (!isset($groups[$gk])) {

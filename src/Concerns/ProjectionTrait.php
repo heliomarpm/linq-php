@@ -534,7 +534,7 @@ trait ProjectionTrait
             if (is_int($origKey)) {
                 $mapping[$aliasOrField] = $aliasOrField;
             } else {
-                $mapping[(string)$origKey] = $aliasOrField;
+                $mapping[$origKey] = $aliasOrField;
             }
         }
 
@@ -634,7 +634,7 @@ trait ProjectionTrait
                 ];
                 $requiredSourceFields[] = $aliasOrField;
             } else {
-                $source = (string)$origKey;
+                $source = $origKey;
                 $plan[] = [
                     'type' => 'field',
                     'source' => $source,

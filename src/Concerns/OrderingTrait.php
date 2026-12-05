@@ -150,7 +150,7 @@ trait OrderingTrait
             } elseif (is_numeric($key)) {
                 $field = (string)$value;
             } else {
-                $field = (string)$key;
+                $field = $key;
                 $sort = $this->resolveSortDirection($value);
             }
 
